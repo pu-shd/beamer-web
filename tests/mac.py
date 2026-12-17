@@ -100,6 +100,66 @@ class ExportTests(unittest.TestCase):
         for page in pages:
             self.assertIn("aspect-ratio:1.333", page)
 
+    def test_theme_symbols(self) -> None:
+        """A sidebar, footer or appendix can move or split the same printed controls."""
+        folder = self.pdf.parent
+        shutil.copy("wave.mp4", self.clip)
+        shutil.copy("wave.png", folder / "wave.png")
+        for theme, aspect, appendix in [
+            ("Berkeley", "169", False),
+            ("Warsaw", "43", True),
+            ("Frankfurt", "169", True),
+        ]:
+            with self.subTest(theme=theme):
+                source = r"""\documentclass[aspectratio=ASPECT]{beamer}
+\usetheme{THEME}
+\usepackage{multimedia}
+\begin{document}
+\section{Waves}
+\begin{frame}{Motion}
+\movie[label=wave.mp4]{\includegraphics[width=.45\linewidth]{wave.png}}{wave.mp4}
+\end{frame}
+APPENDIX
+\begin{frame}{Result}
+The dot moves vertically.
+\end{frame}
+\end{document}
+"""
+                source = source.replace("ASPECT", aspect).replace("THEME", theme)
+                (folder / "symbols.tex").write_text(
+                    source.replace("APPENDIX", r"\appendix" if appendix else "")
+                )
+                for _ in range(2):
+                    subprocess.run(
+                        [
+                            "pdflatex",
+                            "-no-shell-escape",
+                            "-interaction=batchmode",
+                            "-halt-on-error",
+                            "symbols.tex",
+                        ],
+                        cwd=folder,
+                        check=True,
+                        timeout=30,
+                        capture_output=True,
+                    )
+                (folder / "symbols.pdf").replace(self.pdf)
+                self.export()
+                pages = re.findall(
+                    r"<section .*?</section>", self.out.read_text(), re.DOTALL
+                )
+                self.assertEqual(len(pages), 2)
+                for page in pages:
+                    self.assertEqual(
+                        page.count('class="jump symbol"'), 22 if appendix else 20
+                    )
+                    self.assertEqual(
+                        page.count('data-side="start"'), 5 if appendix else 4
+                    )
+                    self.assertEqual(
+                        page.count('data-side="end"'), 5 if appendix else 4
+                    )
+
     def test_vector_links(self) -> None:
         """Keep TOC and author links even when the symbol strip is hidden. Omit external actions."""
         folder = self.pdf.parent
@@ -146,6 +206,7 @@ class ExportTests(unittest.TestCase):
         self.assertIn('data-action="page-2"', pages[0])
         self.assertIn('data-action="page-3"', pages[0])
         self.assertIn('data-action="page-3"', pages[1])
+        self.assertNotIn('class="jump symbol"', html)
         self.assertNotIn("test-untrusted", html)
         for page in pages:
             pdf = base64.b64decode(

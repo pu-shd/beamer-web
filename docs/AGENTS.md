@@ -12,6 +12,7 @@ Beamer Web turns a pdfLaTeX Beamer talk and its local movies into an offline bro
 ## Key Invariants
 - A PDF annotation identifies only a simple MP4 basename. Never evaluate PDF text, follow paths from annotations or invoke a shell with them.
 - Resolve links before stripping annotations from the in-memory PDF pages. Only local page jumps and supported named actions become HTML controls. Keep the PNG fallback for unsupported browsers and video poster crops.
+- Beamer navigation marks can have multiple link targets per symbol. Match complete symbol groups by PDF geometry, never by theme name or fixed screen position. Keep nonstandard link rectangles intact.
 - Keep slides and media self-contained. The player must work without a server or network.
 - Validate before replacing an export. Preserve unrelated files. Never sign a shortcut containing user material.
 

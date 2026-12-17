@@ -208,3 +208,67 @@ test("only known PDFKit named actions are mapped to presentation operations", ()
     );
   }
 });
+
+// Beamer overlays adjacent PDF links on a single drawn symbol. PDF link
+// margins must not move the highlight or steal clicks from the other half.
+function symbolRow(widths, margin = 1) {
+  const pt = 72 / 72.27;
+  let x = 22;
+  const annotations = widths.map((width, i) => {
+    const annotation = {
+      type: "Link",
+      action: { className: "PDFActionGoTo", destination: { page: i } },
+      bounds: {
+        origin: { x: 10 + (x - margin) * pt, y: 20 + (32 - margin) * pt },
+        size: {
+          width: (width + 2 * margin) * pt,
+          height: (7.5 + 2 * margin) * pt,
+        },
+      },
+    };
+    x += width;
+    return annotation;
+  });
+  const p = page("ignored");
+  p.annotations = {
+    count: annotations.length,
+    objectAtIndex: (i) => annotations[i],
+  };
+  return context.layout(p, 1, null, [], {
+    pageCount: 10,
+    indexForPage: (i) => i,
+  }).links;
+}
+test("shared icons show a centered highlight while keeping both destinations", () => {
+  for (const widths of [
+    [5, 5, 5, 5],
+    [9, 11],
+    [5, 5, 3.5, 6.5],
+  ]) {
+    for (const margin of [0, 1, 1.5]) {
+      const row = symbolRow(widths, margin);
+      for (let i = 1; i < row.length; i++)
+        assert.ok(
+          Math.abs(row[i - 1].left + row[i - 1].width - row[i].left) < 0.00001,
+          "adjacent links overlap",
+        );
+      const j = widths[2] === 5 ? 1 : 0;
+      const a = row[j],
+        b = row[j + 1];
+      assert.notEqual(a.action, b.action);
+      assert.equal(a.side, "start");
+      assert.equal(b.side, "end");
+      const center = (x) => x.left + x.width * x.center;
+      assert.ok(Math.abs(center(a) - center(b)) < 0.00001);
+      const expected = widths[2] === 3.5 ? 5.5 : 10;
+      assert.ok(
+        Math.abs(center(a) * 200 - ((22 + expected) * 72) / 72.27) < 0.001,
+      );
+    }
+  }
+});
+test("ordinary theme links retain their original geometry", () => {
+  const row = symbolRow([12, 15, 10]);
+  assert.equal(row[0].center, undefined);
+  assert.ok(Math.abs(row[0].width * 200 - (14 * 72) / 72.27) < 0.001);
+});
