@@ -1,0 +1,316 @@
+// macOS JavaScript for Automation. Only Foundation, PDFKit and media APIs are used.
+// Run with /usr/bin/osascript -l JavaScript beamer-web.js talk.pdf
+ObjC.import("AppKit");
+ObjC.import("PDFKit");
+ObjC.import("AVFoundation");
+ObjC.import("CoreMedia");
+
+const fm = $.NSFileManager.defaultManager;
+const str = ObjC.unwrap;
+const signature = "<!doctype html>\n<!-- Beamer Web v1 -->\n";
+const utf8 = (s) => $(s).dataUsingEncoding($.NSUTF8StringEncoding);
+const fail = (message) => {
+  throw new Error(message);
+};
+const escapeHTML = (s) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+function regular(path) {
+  return (
+    fm.fileExistsAtPath(path) &&
+    str(fm.attributesOfItemAtPathError(path, null).fileType) ===
+      "NSFileTypeRegular"
+  );
+}
+
+function checkClip(path, name) {
+  if (!regular(path)) fail("Expected a local MP4 beside the PDF: " + name);
+  const asset = $.NSClassFromString("AVURLAsset").alloc.initWithURLOptions(
+    $.NSURL.fileURLWithPath(path),
+    $({}),
+  );
+  if (!asset.isPlayable) fail("macOS cannot play " + name);
+  let video = false;
+  for (let i = 0; i < asset.tracks.count; i++) {
+    const track = asset.tracks.objectAtIndex(i);
+    const kind = str(track.mediaType);
+    if (kind !== "vide" && kind !== "soun") continue;
+    if (kind === "vide") video = true;
+    for (let j = 0; j < track.formatDescriptions.count; j++) {
+      const type = $.CMFormatDescriptionGetMediaSubType(
+        track.formatDescriptions.objectAtIndex(j),
+      );
+      if (kind === "vide" && type !== 0x61766331 && type !== 0x61766333)
+        fail("Export H.264 video for " + name);
+      if (kind === "soun" && type !== 0x61616320)
+        fail("Export AAC audio or omit the audio track for " + name);
+    }
+  }
+  if (!video) fail("No video track in " + name);
+}
+
+function layout(page, n, folder, clips) {
+  const box = page.boundsForBox(1); // PDF crop box, in points from the lower left
+  const w = box.size.width,
+    h = box.size.height;
+  if (
+    Number(page.rotation) !== 0 ||
+    !(w > 0 && h > 0 && w / h >= 0.25 && w / h <= 5)
+  )
+    fail("Invalid or rotated page " + n);
+  const movies = [];
+  const annotations = page.annotations;
+  for (let j = 0; j < annotations.count; j++) {
+    const a = annotations.objectAtIndex(j);
+    if (str(a.type) !== "Movie") continue;
+    // PDFKit exposes the Beamer label (/T). Never follow file paths from a PDF.
+    const name = str(a.userName);
+    if (
+      typeof name !== "string" ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.mp4$/i.test(name)
+    )
+      fail("Use a simple MP4 filename as the movie label on page " + n);
+    let id = clips.findIndex((clip) => clip.name === name);
+    if (id < 0) {
+      const path = folder.URLByAppendingPathComponent(name).path;
+      checkClip(path, name);
+      id = clips.push({ name, path }) - 1;
+    }
+    const r = a.bounds;
+    const left = (r.origin.x - box.origin.x) / w;
+    const width = r.size.width / w,
+      height = r.size.height / h;
+    const top = 1 - (r.origin.y - box.origin.y) / h - height;
+    if (
+      !(
+        left >= -0.001 &&
+        top >= -0.001 &&
+        width > 0 &&
+        height > 0 &&
+        left + width <= 1.001 &&
+        top + height <= 1.001
+      )
+    )
+      fail("Movie extends outside page " + n);
+    movies.push({ id, name, left, top, width, height });
+  }
+  return { page, w, h, movies };
+}
+
+const header =
+  signature +
+  `<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Beamer presentation</title>
+<style>
+body{margin:0;background:#000;color:white;display:grid;height:100vh;place-items:center;overflow:hidden;font:18px system-ui}
+section{position:relative;overflow:hidden;background:white}
+img{width:100%;height:100%;display:block}
+video{position:absolute;background:black;object-fit:contain}
+video:focus-visible{outline:3px solid #0af;outline-offset:-3px}
+#message{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);padding:.5rem 1rem;background:#101e2f;border-radius:.5rem}
+</style>
+<body><noscript>Enable JavaScript to present these slides.</noscript>
+<div id="message" role="alert" hidden></div>\n`;
+
+function player() {
+  "use strict";
+  const pages = Array.from(document.querySelectorAll("section"));
+  const message = document.getElementById("message");
+  const urls = new Map();
+  let current = -1;
+  const videos = () => pages[current].querySelectorAll("video");
+  function warn(text) {
+    message.textContent = text;
+    message.hidden = false;
+  }
+  function mediaURL(id) {
+    if (!urls.has(id)) {
+      const el = document.getElementById("clip" + id);
+      const data = el.textContent,
+        parts = [];
+      for (let i = 0; i < data.length; i += 262144) {
+        const raw = atob(data.slice(i, i + 262144));
+        const bytes = new Uint8Array(raw.length);
+        for (let j = 0; j < bytes.length; j++) bytes[j] = raw.charCodeAt(j);
+        parts.push(bytes);
+      }
+      urls.set(id, URL.createObjectURL(new Blob(parts, { type: "video/mp4" })));
+      el.remove();
+    }
+    return urls.get(id);
+  }
+  async function setPoster(v) {
+    const image = v.parentElement.querySelector("img");
+    await image.decode();
+    const scale = (key) => parseFloat(v.style[key]) / 100;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(scale("width") * image.naturalWidth);
+    canvas.height = Math.round(scale("height") * image.naturalHeight);
+    canvas
+      .getContext("2d")
+      .drawImage(
+        image,
+        -scale("left") * image.naturalWidth,
+        -scale("top") * image.naturalHeight,
+      );
+    v.poster = canvas.toDataURL();
+  }
+  function show(n) {
+    if (n < 0 || n >= pages.length || n === current) return;
+    if (current >= 0) {
+      videos().forEach((v) => v.pause());
+      pages[current].hidden = true;
+    }
+    current = n;
+    message.hidden = true;
+    pages[n].hidden = false;
+    document.title = "Slide " + (n + 1) + " / " + pages.length;
+    videos().forEach((v) => {
+      v.onerror = () =>
+        warn(
+          "Cannot play " +
+            v.getAttribute("aria-label") +
+            ". Check the video format.",
+        );
+      if (!v.src) {
+        setPoster(v).catch(() => warn("Could not load the slide poster."));
+        v.src = mediaURL(v.dataset.clip);
+      }
+      if (v.error) v.onerror(new Event("error"));
+    });
+  }
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        document.fullscreenElement instanceof HTMLVideoElement
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (key === " " && e.target instanceof HTMLVideoElement) return;
+      if (["arrowright", "pagedown", " "].includes(key)) show(current + 1);
+      else if (["arrowleft", "pageup"].includes(key)) show(current - 1);
+      else if (key === "home") show(0);
+      else if (key === "end") show(pages.length - 1);
+      else if (key === "k" && !e.repeat) {
+        const v = e.target instanceof HTMLVideoElement ? e.target : videos()[0];
+        if (v && v.paused)
+          v.play().catch(() => warn("Click Play on the video."));
+        else if (v) v.pause();
+      } else if (key === "f" && !e.repeat) {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else if (document.documentElement.requestFullscreen)
+          document.documentElement
+            .requestFullscreen()
+            .catch(() => warn("Use View > Enter Full Screen."));
+        else warn("Use View > Enter Full Screen.");
+      } else return;
+      e.preventDefault();
+    },
+    true,
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) videos().forEach((v) => v.pause());
+  });
+  show(0);
+}
+
+function run(args) {
+  if (args.length !== 1 || !/\.pdf$/i.test(args[0]))
+    fail("Supply one Beamer PDF.");
+  const source = $.NSURL.fileURLWithPath(args[0]);
+  const folder = source.URLByDeletingLastPathComponent;
+  const base = str(source.URLByDeletingPathExtension.lastPathComponent);
+  const target = folder.URLByAppendingPathComponent(base + ".slides.html").path;
+  if (fm.fileExistsAtPath(target)) {
+    if (!regular(target)) fail("Output must be a regular file.");
+    const old = $.NSFileHandle.fileHandleForReadingAtPath(target);
+    const ours = old
+      .readDataOfLength(signature.length)
+      .isEqualToData(utf8(signature));
+    old.closeFile;
+    if (!ours) fail("An unrelated file already exists at the output path.");
+  }
+  const doc = $.PDFDocument.alloc.initWithURL(source);
+  if (!doc || !Number(doc.pageCount) || doc.isLocked)
+    fail("Cannot read the PDF.");
+  const clips = [],
+    slides = [];
+  for (let i = 0; i < doc.pageCount; i++)
+    slides.push(layout(doc.pageAtIndex(i), i + 1, folder, clips));
+  if (!clips.length)
+    fail(
+      "No Beamer movies found. Use the clip macro and compile with pdfLaTeX.",
+    );
+
+  // Write only after all inputs pass validation. Replace the previous export atomically.
+  const html = $.NSMutableData.data;
+  function add(s) {
+    html.appendData(utf8(s));
+  }
+  add(header);
+  slides.forEach(({ page, w, h, movies }, i) => {
+    const ratio = w / h;
+    const size = $.NSMakeSize(1920, Math.round(1920 / ratio));
+    const image = page.thumbnailOfSizeForBox(size, 1);
+    const cg = image.CGImageForProposedRectContextHints(
+      undefined,
+      undefined,
+      undefined,
+    );
+    const bitmap = $.NSBitmapImageRep.alloc.initWithCGImage(cg);
+    const png = bitmap.representationUsingTypeProperties(4, $({}));
+    if (!Number(png.length)) fail("Failed to render page " + (i + 1));
+    add(
+      '<section hidden aria-label="Slide ' +
+        (i + 1) +
+        '" style="aspect-ratio:' +
+        ratio +
+        ";width:min(100vw," +
+        100 * ratio +
+        'vh)">\n',
+    );
+    add(
+      '<img loading="lazy" alt="' +
+        escapeHTML(str(page.string) || "Slide " + (i + 1)) +
+        '" src="data:image/png;base64,',
+    );
+    html.appendData(png.base64EncodedDataWithOptions(0));
+    add('">\n');
+    movies.forEach((m) => {
+      const css = ["left", "top", "width", "height"]
+        .map((k) => k + ":" + 100 * m[k] + "%")
+        .join(";");
+      add(
+        '<video controls playsinline preload="auto" aria-label="' +
+          m.name +
+          '" data-clip="' +
+          m.id +
+          '" style="' +
+          css +
+          '"></video>\n',
+      );
+    });
+    add("</section>\n");
+  });
+  clips.forEach(({ path, name }, i) => {
+    const data = $.NSData.dataWithContentsOfFile(path);
+    if (!Number(data.length)) fail("Could not read " + name);
+    add('<script type="application/octet-stream" id="clip' + i + '">');
+    html.appendData(data.base64EncodedDataWithOptions(0));
+    add("</script>\n");
+  });
+  add("<script>(" + player.toString() + ")()</script></body></html>\n");
+  if (!html.writeToFileAtomically(target, true))
+    fail("Failed to save the presentation.");
+  return str(target);
+}
