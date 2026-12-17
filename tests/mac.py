@@ -2,6 +2,7 @@
 
 import base64
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -56,6 +57,48 @@ class ExportTests(unittest.TestCase):
         isolated = BUILD / "isolated"
         isolated.mkdir(exist_ok=True)
         (isolated / "example.slides.html").write_bytes(data)
+
+    def test_overlay(self) -> None:
+        """A covered movie after a pause can leak onto earlier pages. Verify the documented only pattern."""
+        folder = self.pdf.parent
+        shutil.copy("wave.mp4", self.clip)
+        shutil.copy("wave.png", folder / "wave.png")
+        (folder / "talk.tex").write_text(
+            r"""\documentclass{beamer}
+\usetheme{Madrid}
+\usepackage{multimedia}
+\newcommand{\clip}[2]{\movie[label=#1]{#2}{#1}}
+\begin{document}
+\begin{frame}{A travelling wave}
+  \begin{block}{Displacement}
+    $y=A\sin(kx-\omega t)$
+  \end{block}
+  \begin{overlayarea}{\linewidth}{4cm}
+    \centering
+    \only<2>{\clip{wave.mp4}{\includegraphics[width=.55\linewidth]{wave.png}}}
+  \end{overlayarea}
+\end{frame}
+\end{document}
+"""
+        )
+        subprocess.run(
+            [
+                "pdflatex",
+                "-no-shell-escape",
+                "-interaction=batchmode",
+                "-halt-on-error",
+                "talk.tex",
+            ],
+            cwd=folder,
+            check=True,
+            timeout=30,
+        )
+        (folder / "talk.pdf").rename(self.pdf)
+        self.export()
+        pages = re.findall(r"<section .*?</section>", self.out.read_text(), re.DOTALL)
+        self.assertEqual([p.count("<video ") for p in pages], [0, 1])
+        for page in pages:
+            self.assertIn("aspect-ratio:1.333", page)
 
     def test_missing(self) -> None:
         """An incomplete download must not silently produce a blank video."""
