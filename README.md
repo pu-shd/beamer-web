@@ -2,9 +2,9 @@
 
 Place a movie in LaTeX. Compile the talk as usual. Run one Mac shortcut to get **one offline HTML file** with inline video, play, pause, volume and scrubbing. Present it in Safari. Keep the PDF as a handout with still images.
 
-[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.2.0/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.2.0/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.2.0/example.zip)
+[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/example.zip)
 
-Open the downloaded HTML in a browser. Choose **Full screen** in the top right, click the wave to play, press **K** to pause and press **→** to advance. No installation is needed to view it. The eight-second example contains two quiet tones.
+Open the downloaded HTML in a browser. Choose **Full screen** in the top right, click the wave to play, press **K** to pause and press **→** to advance. No installation is needed to view it. The eight-second example contains two quiet tones. Try the navigation symbols in the bottom right and the magnifying glass to find “dot”.
 
 ## Install once on the author’s Mac
 
@@ -21,8 +21,9 @@ Use **pdfLaTeX**. Beamer supplies the `multimedia` package. Put this in the prea
 ```tex
 \usepackage{multimedia}
 \newcommand{\clip}[2]{\movie[label=#1]{#2}{#1}}
-\setbeamertemplate{navigation symbols}{}
 ```
+
+Keep Beamer’s navigation symbols enabled for clickable controls. If you previously added `\setbeamertemplate{navigation symbols}{}` to hide them, remove that line and recompile. Run pdfLaTeX twice or until internal references resolve. Re-export older decks with the new shortcut.
 
 Use a still image that matches the movie’s shape. The still determines the position and size of the player. A screenshot of a representative frame works well. Use a single line for the filename with letters, numbers, hyphens, underscores or periods, starting with a letter or number. Avoid spaces and subfolders.
 
@@ -69,7 +70,7 @@ Click **Full screen** at the top right or press **F** to fill the display with t
 | F or the **Full screen** button | Enter or leave whole-slide full screen |
 | Esc | Leave full screen using the browser’s standard shortcut |
 
-Leaving a slide pauses its movies. Returning keeps their playback position. When the movie or full-screen button has keyboard focus, Space activates that control. Arrow and Page keys still navigate slides. A presenter remote that sends those keys can step through overlays.
+Leaving a slide pauses its movies. Returning keeps their playback position. When a movie or button has keyboard focus, Space activates that control. Arrow and Page keys still navigate slides. A presenter remote that sends those keys can step through overlays.
 
 ### Preparing a movie
 
@@ -81,7 +82,7 @@ Choose **H.264/AVC in MP4** with optional **AAC** audio. For best portability, u
 
 ### Terminal option
 
-Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.2.0/beamer-web.js) and run the following from its folder. The shortcut contains this same code.
+Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.3.0/beamer-web.js) and run the following from its folder. The shortcut contains this same code.
 
 ```sh
 /usr/bin/osascript -l JavaScript beamer-web.js "/path/to/talk.pdf"
@@ -89,11 +90,27 @@ Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.2.0/
 
 ## What carries over from Beamer?
 
-**The design comes from the compiled PDF.** Every PDF page becomes a slide image about 1920 pixels wide. This preserves the theme, fonts, equations, diagrams, colors, aspect ratio and placement of the header and footer. A 4∶3 slide stays 4∶3 on a widescreen display. Empty margins may appear. The video player occupies the rectangle defined by the poster.
+### Vector slides and a fallback
 
-**Overlays advance in PDF order.** If a frame with `\pause` or `\only` generates three pages, they appear as three successive steps. A handout PDF that collapses overlays cannot recover those steps.
+Each slide contains a single-page PDF image with the original typeset graphics and a PNG fallback about 1920 pixels wide. The player uses the PDF image when the browser can decode it, as tested with macOS WebKit. Other browsers can display the PNG. Both are inside the same offline HTML file. This increases file size, especially for decks with repeated photos or many overlays.
 
-**The browser handles interaction.** Beamer navigation symbols, section links and table-of-contents links may be visible in the slide image, but they are inactive. The preamble above hides the navigation symbols. Use the [presentation keys](#presenting-from-the-keyboard) to navigate. Browser video controls replace PDF playback controls. PDF transitions, autoplay, loop settings and presenter notes do not transfer.
+Equations, fonts and vector diagrams can stay sharp when enlarged. Photos, bitmap plots and movies retain their own resolution. The slide keeps its aspect ratio and the movie occupies the poster rectangle. PDF images do not provide selectable browser text.
+
+### Clickable controls
+
+The converter reads link rectangles and destinations from the compiled PDF. Buttons follow the original symbols as the slide resizes or enters full screen. Hover or tab to a button to see its target. Press Enter or Space to activate a focused button.
+
+| Beamer control | HTML behavior |
+| --- | --- |
+| Slide, frame, subsection, section and document arrows | Jump to the PDF page chosen by Beamer |
+| Table of contents, theme links and `\hyperlink` buttons | Follow resolved destinations within the talk |
+| Center of the slide symbol | Enter a PDF page number, counting overlays |
+| Curved arrows | Step back or forward through the pages you visited |
+| Magnifying glass | Find the next page containing the entered text, wrapping to the beginning |
+
+Search uses text extracted from the PDF. Formulas, scanned pages and unusual font encodings may have little searchable text. Controls vary by theme. The converter creates a button only for a supported link in the source PDF. It ignores external URLs, file launch actions, PDF scripts and unsupported actions. Keep the original PDF for readers who need external links.
+
+**Overlays advance in PDF order.** If a frame with `\pause` or `\only` generates three pages, they appear as three successive steps. A handout PDF that collapses overlays cannot recover those steps. Browser controls handle video playback. PDF transitions, autoplay, loop settings and presenter notes do not transfer.
 
 ## Why use HTML for video when modern PDFs can embed it?
 
@@ -105,13 +122,13 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Practical limits
 
-- Use ordinary, unrotated slides. Text in the slide images cannot be selected. For accessibility, keep an accessible handout and use captioned clips.
+- Use ordinary, unrotated slides. For accessibility, keep an accessible handout and use captioned clips.
 - The HTML contains all slide images and one copy per distinct movie filename. Base64 adds roughly one third to binary size. Large talks need more memory during export and playback. Prefer short clips. Download attachments before opening them because email previews can disable scripts.
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and nine portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and twelve portable tests. CI runs those checks on Linux.
 
-On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 and Xcode with Swift 6.4, run `make check-mac`. It adds six file conversion tests and one WebKit test. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
+On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 and Xcode with Swift 6.4, run `make check-mac`. It adds seven file conversion tests and one WebKit test. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 
 `make shortcut` creates an unsigned file for inspection. For a release, `make sign` sends the generated shortcut code to [Apple for validation](https://support.apple.com/guide/shortcuts-mac/apd455c82f02/mac) and writes the signed shortcut in `build/`. Signing never includes the sample talk or user files. Publish the signed file, sample HTML and an example zip containing only the TeX source, PDF, poster and MP4.

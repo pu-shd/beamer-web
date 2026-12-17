@@ -42,6 +42,12 @@ final class Check: NSObject, WKNavigationDelegate {
               Math.abs(box.width - 705.6) > 1 || Math.abs(box.height - 396.9) > 1)
               throw new Error('Placement or controls failed ' + JSON.stringify(box))
           await document.querySelector('img').decode()
+          // A decoded PDF overlay keeps geometry sharp while the PNG supplies the poster.
+          for (let i = 0; i < 50 && !slides[0].querySelector('.vector'); i++)
+            await new Promise(resolve => setTimeout(resolve, 20))
+          const vector = slides[0].querySelector('.vector')
+          if (!vector?.src.startsWith('data:application/pdf') || vector.offsetWidth !== 1280)
+            throw new Error('Missing vector slide')
           if (!v.poster) throw new Error('Missing PDF poster')
           const poster = new Image()
           poster.src = v.poster
@@ -100,7 +106,14 @@ final class Check: NSObject, WKNavigationDelegate {
           const press = key => document.dispatchEvent(new KeyboardEvent('keydown', {key}))
           v.volume = 0.01
           await v.play()
+          // Force a decode failure to exercise the independent fallback path.
+          const second = document.querySelectorAll('section')[1]
+          const fallback = second.querySelector('img')
+          fallback.dataset.pdf = 'data:application/pdf;base64,AA=='
           press('ArrowRight')
+          await fallback.decode()
+          if (!fallback.naturalWidth || second.querySelector('.vector'))
+            throw new Error('PNG fallback did not survive a bad PDF')
           if (!v.paused || document.title !== 'Slide 2 / 2') throw new Error('Audio leak on advance')
           press('ArrowLeft')
           if (v.closest('section').hidden || v.currentTime < 4 || !v.paused) throw new Error('Return failed')
@@ -111,6 +124,38 @@ final class Check: NSObject, WKNavigationDelegate {
           return true
           """
         _ = try await web.callAsyncJavaScript(advance, arguments: [:], in: nil, contentWorld: .page)
+        // Exercise PDF link hit testing after the image scales, not just keyboard events.
+        let controls = """
+          const pages = document.querySelectorAll('section')
+          const dialog = document.querySelector('#locator')
+          const input = dialog.querySelector('input')
+          function click(action, page) {
+            const b = document.querySelector('section:not([hidden]) button[data-action="'+action+'"]')
+            if (!b || !b.getAttribute('aria-label')) throw new Error('Missing control '+action)
+            const r = b.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)
+            if (hit !== b) throw new Error('Control blocked: '+action)
+            hit.click()
+            if (pages[page-1].hidden) throw new Error('Wrong destination from '+action)
+          }
+          click('page-2',2)
+          click('back',1)
+          click('forward',2)
+          click('jump',2)
+          if (!dialog.open) throw new Error('No page picker')
+          input.value='1'
+          dialog.querySelector('form').requestSubmit()
+          if (pages[0].hidden || dialog.open) throw new Error('Page picker failed')
+          click('find',1)
+          if (!dialog.open) throw new Error('No search box')
+          input.value='up and down'
+          dialog.querySelector('form').requestSubmit()
+          if (pages[1].hidden || dialog.open) throw new Error('Text search failed')
+          click('page-1',1)
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(
+          controls, arguments: [:], in: nil, contentWorld: .page)
         // Fullscreen must include both the movie and its surrounding slide.
         let fullscreen = """
           const button = document.querySelector('#fullscreen')
@@ -137,7 +182,8 @@ final class Check: NSObject, WKNavigationDelegate {
           """
         _ = try await web.callAsyncJavaScript(
           fullscreen, arguments: [:], in: nil, contentWorld: .page)
-        print("PASS WebKit offline playback, geometry, seeking, navigation, pause and full screen")
+        print(
+          "PASS WebKit PDF/PNG, playback, seeking, links, history, jump, search and full screen")
         exit(0)
       } catch {
         print(error as NSError, (error as NSError).userInfo)

@@ -53,7 +53,37 @@ function checkClip(path, name) {
   if (!video) fail("No video track in " + name);
 }
 
-function layout(page, n, folder, clips) {
+// Only native PDFKit operations with a known local meaning may create buttons.
+// PDFActionNamedName constants 1 through 8 are defined in PDFActionNamed.h.
+function linkTarget(action, doc) {
+  if (!action) return;
+  const kind = str(action.className);
+  if (kind === "PDFActionNamed") {
+    const names = [
+      "next",
+      "previous",
+      "first",
+      "last",
+      "back",
+      "forward",
+      "jump",
+      "find",
+    ];
+    const index = Number(action.name) - 1;
+    if (Number.isInteger(index)) return names[index];
+  }
+  if (
+    kind === "PDFActionGoTo" &&
+    action.destination &&
+    action.destination.page != null
+  ) {
+    const index = Number(doc.indexForPage(action.destination.page));
+    if (Number.isInteger(index) && index >= 0 && index < Number(doc.pageCount))
+      return "page-" + (index + 1);
+  }
+}
+
+function layout(page, n, folder, clips, doc) {
   const box = page.boundsForBox(1); // PDF crop box, in points from the lower left
   const w = box.size.width,
     h = box.size.height;
@@ -62,11 +92,46 @@ function layout(page, n, folder, clips) {
     !(w > 0 && h > 0 && w / h >= 0.25 && w / h <= 5)
   )
     fail("Invalid or rotated page " + n);
-  const movies = [];
+  const movies = [],
+    links = [];
   const annotations = page.annotations;
   for (let j = 0; j < annotations.count; j++) {
     const a = annotations.objectAtIndex(j);
-    if (str(a.type) !== "Movie") continue;
+    const kind = str(a.type);
+    if (kind !== "Movie" && kind !== "Link") continue;
+    const r = a.bounds;
+    const left = (r.origin.x - box.origin.x) / w;
+    const width = r.size.width / w,
+      height = r.size.height / h;
+    const top = 1 - (r.origin.y - box.origin.y) / h - height;
+    const position = { left, top, width, height };
+    if (kind === "Link") {
+      const action = linkTarget(a.action, doc);
+      if (
+        action &&
+        width > 0 &&
+        height > 0 &&
+        left < 1 &&
+        top < 1 &&
+        left + width > 0 &&
+        top + height > 0 &&
+        [left, top, width, height].every(Number.isFinite)
+      )
+        links.push({ action, ...position });
+      continue;
+    }
+    if (
+      !(
+        left >= -0.001 &&
+        top >= -0.001 &&
+        width > 0 &&
+        height > 0 &&
+        left + width <= 1.001 &&
+        top + height <= 1.001
+      )
+    )
+      fail("Movie extends outside page " + n);
+
     // PDFKit exposes the Beamer label (/T). Never follow file paths from a PDF.
     const name = str(a.userName);
     if (
@@ -80,25 +145,29 @@ function layout(page, n, folder, clips) {
       checkClip(path, name);
       id = clips.push({ name, path }) - 1;
     }
-    const r = a.bounds;
-    const left = (r.origin.x - box.origin.x) / w;
-    const width = r.size.width / w,
-      height = r.size.height / h;
-    const top = 1 - (r.origin.y - box.origin.y) / h - height;
-    if (
-      !(
-        left >= -0.001 &&
-        top >= -0.001 &&
-        width > 0 &&
-        height > 0 &&
-        left + width <= 1.001 &&
-        top + height <= 1.001
-      )
-    )
-      fail("Movie extends outside page " + n);
-    movies.push({ id, name, left, top, width, height });
+    movies.push({ id, name, ...position });
   }
-  return { page, w, h, movies };
+  return { page, w, h, movies, links };
+}
+
+function positionCSS(rect) {
+  return ["left", "top", "width", "height"]
+    .map((k) => k + ":" + 100 * rect[k] + "%")
+    .join(";");
+}
+
+function linkLabel(action) {
+  if (action.startsWith("page-")) return "Go to page " + action.slice(5);
+  return {
+    next: "Next page",
+    previous: "Previous page",
+    first: "First page",
+    last: "Last page",
+    back: "Go back",
+    forward: "Go forward",
+    jump: "Go to page",
+    find: "Find text",
+  }[action];
 }
 
 const header =
@@ -111,6 +180,16 @@ const header =
 body{margin:0;background:#000;color:white;display:grid;height:100vh;place-items:center;overflow:hidden;font:18px system-ui}
 section{position:relative;overflow:hidden;background:white}
 img{width:100%;height:100%;display:block}
+.vector{position:absolute;inset:0;background:white;pointer-events:none}
+.jump{position:absolute;appearance:none;padding:0;border:0;background:transparent;cursor:pointer;border-radius:3px}
+.jump:hover,.jump:focus-visible{background:#00958e33;outline:2px solid #00746c;z-index:1}
+dialog{border:none;border-radius:12px;color:#10283b;padding:24px;width:min(340px,80vw);box-shadow:0 8px 36px #0004}
+dialog::backdrop{background:#09192e66}
+dialog label{font-weight:600}
+dialog input{display:block;box-sizing:border-box;width:100%;margin:16px 0;padding:9px;font:inherit;border:1px solid #64808a;border-radius:6px}
+dialog button{font:inherit;color:#fff;background:#00746c;border:none;border-radius:6px;padding:8px 16px;cursor:pointer}
+dialog button[type=button]{background:#ecf2f5;color:#10283b}
+dialog footer{display:flex;justify-content:flex-end;gap:10px}
 video{position:absolute;background:black;object-fit:contain}
 video:focus-visible{outline:3px solid #0af;outline-offset:-3px}
 #fullscreen{position:fixed;top:14px;right:14px;z-index:2;display:flex;align-items:center;gap:9px;padding:10px 14px;border:1px solid #ffffff45;border-radius:9px;background:#10283bf2;color:#fff;box-shadow:0 2px 9px #0002;font:600 14px system-ui;cursor:pointer;transition:opacity .18s}
@@ -123,6 +202,11 @@ video:focus-visible{outline:3px solid #0af;outline-offset:-3px}
 </style>
 <body><noscript>Enable JavaScript to present these slides.</noscript>
 <button id="fullscreen" type="button" aria-keyshortcuts="F" title="Toggle presentation full screen (F)">Full screen</button>
+<dialog id="locator" aria-labelledby="locator-label">
+<form><label id="locator-label" for="query"></label>
+<input id="query" required autocomplete="off" autofocus>
+<footer><button type="button">Cancel</button><button type="submit">Go</button></footer></form>
+</dialog>
 <div id="message" role="alert" hidden></div>\n`;
 
 function player() {
@@ -200,8 +284,101 @@ function player() {
       );
     v.poster = canvas.toDataURL();
   }
-  function show(n) {
-    if (n < 0 || n >= pages.length || n === current) return;
+  // Safari can decode a PDF as an image. Keep the PNG visible until
+  // decoding succeeds, and always use the PNG for video poster crops.
+  async function tryVector(image) {
+    const vector = new Image();
+    vector.alt = "";
+    vector.className = "vector";
+    vector.src = image.dataset.pdf;
+    delete image.dataset.pdf;
+    try {
+      await vector.decode();
+      if (vector.naturalWidth && vector.naturalHeight) image.after(vector);
+    } catch {
+      // Browsers without PDF image support already have the PNG.
+    }
+  }
+  const past = [],
+    future = [];
+  const locator = /** @type {HTMLDialogElement} */ (
+    document.getElementById("locator")
+  );
+  let lastSearch = "";
+  function locate(find) {
+    const form = locator.querySelector("form");
+    const input = form.querySelector("input");
+    locator.querySelector("label").textContent = find
+      ? "Find text on a slide"
+      : "Go to page (1–" + pages.length + ")";
+    form.querySelector("button[type=submit]").textContent = find
+      ? "Find next"
+      : "Go";
+    form.querySelector("button").onclick = () => locator.close();
+    input.type = find ? "search" : "number";
+    input.min = "1";
+    input.max = String(pages.length);
+    input.value = find ? lastSearch : String(current + 1);
+    input.setCustomValidity("");
+    input.oninput = () => input.setCustomValidity("");
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      let target = Number(input.value) - 1;
+      if (find) {
+        lastSearch = input.value.trim();
+        const term = lastSearch.toLowerCase();
+        target = -1;
+        for (let step = 1; term && step <= pages.length; step++) {
+          const n = (current + step) % pages.length;
+          if (pages[n].querySelector("img").alt.toLowerCase().includes(term)) {
+            target = n;
+            break;
+          }
+        }
+        if (target < 0) {
+          input.setCustomValidity("No matching slide. Try another word.");
+          input.reportValidity();
+          return;
+        }
+      }
+      locator.close();
+      show(target);
+    };
+    locator.showModal();
+    input.select();
+  }
+
+  function navigate(action) {
+    if (action === "find" || action === "jump")
+      return locate(action === "find");
+    if (action === "back" || action === "forward") {
+      const [from, to] = action === "back" ? [past, future] : [future, past];
+      if (from.length) {
+        to.push(current);
+        show(from.pop(), false);
+      }
+      return;
+    }
+    const targets = {
+      next: current + 1,
+      previous: current - 1,
+      first: 0,
+      last: pages.length - 1,
+    };
+    show(
+      action.startsWith("page-")
+        ? Number(action.slice(5)) - 1
+        : targets[action],
+    );
+  }
+
+  function show(n, record = true) {
+    if (!Number.isInteger(n) || n < 0 || n >= pages.length || n === current)
+      return;
+    if (record && current >= 0) {
+      past.push(current);
+      future.length = 0;
+    }
     if (current >= 0) {
       videos().forEach((v) => v.pause());
       pages[current].hidden = true;
@@ -209,6 +386,8 @@ function player() {
     current = n;
     message.hidden = true;
     pages[n].hidden = false;
+
+    pages[n].querySelectorAll("img[data-pdf]").forEach(tryVector);
     document.title = "Slide " + (n + 1) + " / " + pages.length;
     videos().forEach((v) => {
       v.onerror = () =>
@@ -228,6 +407,7 @@ function player() {
     "keydown",
     (e) => {
       if (
+        locator.open ||
         e.altKey ||
         e.metaKey ||
         e.ctrlKey ||
@@ -237,7 +417,9 @@ function player() {
       const key = e.key.toLowerCase();
       if (
         key === " " &&
-        (e.target instanceof HTMLVideoElement || e.target === fullscreen)
+        (e.target instanceof HTMLVideoElement ||
+          e.target === fullscreen ||
+          (e.target instanceof Element && e.target.matches(".jump")))
       )
         return;
       if (key === " ") show(current + (e.shiftKey ? -1 : 1));
@@ -262,6 +444,15 @@ function player() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) videos().forEach((v) => v.pause());
   });
+  pages.forEach((page) =>
+    page
+      .querySelectorAll("button.jump")
+      .forEach((button) =>
+        button.addEventListener("click", () =>
+          navigate(button.getAttribute("data-action")),
+        ),
+      ),
+  );
   show(0);
 }
 
@@ -287,7 +478,7 @@ function run(args) {
   const clips = [],
     slides = [];
   for (let i = 0; i < doc.pageCount; i++)
-    slides.push(layout(doc.pageAtIndex(i), i + 1, folder, clips));
+    slides.push(layout(doc.pageAtIndex(i), i + 1, folder, clips, doc));
   if (!clips.length)
     fail(
       "No Beamer movies found. Use the clip macro and compile with pdfLaTeX.",
@@ -299,7 +490,11 @@ function run(args) {
     html.appendData(utf8(s));
   }
   add(header);
-  slides.forEach(({ page, w, h, movies }, i) => {
+  slides.forEach(({ page, w, h, movies, links }, i) => {
+    // Flatten no additional content into the PDF. Strip actions, attachments
+    // and movie annotations from this in-memory copy before serialization.
+    for (const annotation of page.annotations.js)
+      page.removeAnnotation(annotation);
     const ratio = w / h;
     const size = $.NSMakeSize(1920, Math.round(1920 / ratio));
     const image = page.thumbnailOfSizeForBox(size, 1);
@@ -320,17 +515,36 @@ function run(args) {
         100 * ratio +
         'vh)">\n',
     );
+    const vector = page.dataRepresentation;
+    add('<img loading="lazy" ');
+    if (vector && Number(vector.length)) {
+      add('data-pdf="data:application/pdf;base64,');
+      html.appendData(vector.base64EncodedDataWithOptions(0));
+      add('" ');
+    }
     add(
-      '<img loading="lazy" alt="' +
+      'alt="' +
         escapeHTML(str(page.string) || "Slide " + (i + 1)) +
         '" src="data:image/png;base64,',
     );
     html.appendData(png.base64EncodedDataWithOptions(0));
     add('">\n');
+    links.forEach((link) => {
+      const label = linkLabel(link.action);
+      add(
+        '<button type="button" class="jump" data-action="' +
+          link.action +
+          '" aria-label="' +
+          label +
+          '" title="' +
+          label +
+          '" style="' +
+          positionCSS(link) +
+          '"></button>\n',
+      );
+    });
     movies.forEach((m) => {
-      const css = ["left", "top", "width", "height"]
-        .map((k) => k + ":" + 100 * m[k] + "%")
-        .join(";");
+      const css = positionCSS(m);
       add(
         '<video controls playsinline preload="auto" aria-label="' +
           m.name +

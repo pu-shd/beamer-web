@@ -100,6 +100,63 @@ class ExportTests(unittest.TestCase):
         for page in pages:
             self.assertIn("aspect-ratio:1.333", page)
 
+    def test_vector_links(self) -> None:
+        """Keep TOC and author links even when the symbol strip is hidden. Omit external actions."""
+        folder = self.pdf.parent
+        shutil.copy("wave.mp4", self.clip)
+        shutil.copy("wave.png", folder / "wave.png")
+        (folder / "contents.tex").write_text(r"""\documentclass{beamer}
+\usetheme{Madrid}
+\usepackage{multimedia}
+\setbeamertemplate{navigation symbols}{}
+\begin{document}
+\begin{frame}{Agenda}
+\tableofcontents
+\end{frame}
+\section{Theory}
+\begin{frame}{Theory}
+\hyperlink{sample}{\beamergotobutton{View clip}}
+\href{https://example.invalid/test-untrusted}{External}
+\end{frame}
+\section{Demonstration}
+\begin{frame}[label=sample]{Clip}
+\movie[label=wave.mp4]{\includegraphics[width=.5\linewidth]{wave.png}}{wave.mp4}
+\end{frame}
+\end{document}
+""")
+        # The first pass writes destinations, the second resolves the TOC.
+        for _ in range(2):
+            subprocess.run(
+                [
+                    "pdflatex",
+                    "-no-shell-escape",
+                    "-interaction=batchmode",
+                    "-halt-on-error",
+                    "contents.tex",
+                ],
+                cwd=folder,
+                check=True,
+                timeout=30,
+            )
+        (folder / "contents.pdf").rename(self.pdf)
+        self.export()
+        html = self.out.read_text()
+        pages = re.findall(r"<section .*?</section>", html, re.DOTALL)
+        self.assertEqual(len(pages), 3)
+        self.assertIn('data-action="page-2"', pages[0])
+        self.assertIn('data-action="page-3"', pages[0])
+        self.assertIn('data-action="page-3"', pages[1])
+        self.assertNotIn("test-untrusted", html)
+        for page in pages:
+            pdf = base64.b64decode(
+                page.split("data:application/pdf;base64,")[1].split('"')[0]
+            )
+            self.assertTrue(pdf.startswith(b"%PDF"))
+            self.assertIn(b"/Font", pdf)
+            self.assertNotIn(b"/Annots", pdf)
+            self.assertNotIn(b"test-untrusted", pdf)
+            self.assertIn("data:image/png;base64,", page)
+
     def test_missing(self) -> None:
         """An incomplete download must not silently produce a blank video."""
         self.export("Expected a local MP4")
