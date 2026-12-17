@@ -42,6 +42,12 @@ final class Check: NSObject, WKNavigationDelegate {
               Math.abs(box.width - 705.6) > 1 || Math.abs(box.height - 396.9) > 1)
               throw new Error('Placement or controls failed ' + JSON.stringify(box))
           await document.querySelector('img').decode()
+          // A decoded PDF overlay keeps geometry sharp while the PNG supplies the poster.
+          for (let i = 0; i < 50 && !slides[0].querySelector('.vector'); i++)
+            await new Promise(resolve => setTimeout(resolve, 20))
+          const vector = slides[0].querySelector('.vector')
+          if (!vector?.src.startsWith('data:application/pdf') || vector.offsetWidth !== 1280)
+            throw new Error('Missing vector slide')
           if (!v.poster) throw new Error('Missing PDF poster')
           const poster = new Image()
           poster.src = v.poster
@@ -100,7 +106,14 @@ final class Check: NSObject, WKNavigationDelegate {
           const press = key => document.dispatchEvent(new KeyboardEvent('keydown', {key}))
           v.volume = 0.01
           await v.play()
+          // Force a decode failure to exercise the independent fallback path.
+          const second = document.querySelectorAll('section')[1]
+          const fallback = second.querySelector('img')
+          fallback.dataset.pdf = 'data:application/pdf;base64,AA=='
           press('ArrowRight')
+          await fallback.decode()
+          if (!fallback.naturalWidth || second.querySelector('.vector'))
+            throw new Error('PNG fallback did not survive a bad PDF')
           if (!v.paused || document.title !== 'Slide 2 / 2') throw new Error('Audio leak on advance')
           press('ArrowLeft')
           if (v.closest('section').hidden || v.currentTime < 4 || !v.paused) throw new Error('Return failed')

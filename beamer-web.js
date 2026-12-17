@@ -111,6 +111,7 @@ const header =
 body{margin:0;background:#000;color:white;display:grid;height:100vh;place-items:center;overflow:hidden;font:18px system-ui}
 section{position:relative;overflow:hidden;background:white}
 img{width:100%;height:100%;display:block}
+.vector{position:absolute;inset:0;background:white;pointer-events:none}
 video{position:absolute;background:black;object-fit:contain}
 video:focus-visible{outline:3px solid #0af;outline-offset:-3px}
 #fullscreen{position:fixed;top:14px;right:14px;z-index:2;display:flex;align-items:center;gap:9px;padding:10px 14px;border:1px solid #ffffff45;border-radius:9px;background:#10283bf2;color:#fff;box-shadow:0 2px 9px #0002;font:600 14px system-ui;cursor:pointer;transition:opacity .18s}
@@ -200,6 +201,21 @@ function player() {
       );
     v.poster = canvas.toDataURL();
   }
+  // Safari can decode a PDF as an image. Keep the PNG visible until
+  // decoding succeeds, and always use the PNG for video poster crops.
+  async function tryVector(image) {
+    const vector = new Image();
+    vector.alt = "";
+    vector.className = "vector";
+    vector.src = image.dataset.pdf;
+    delete image.dataset.pdf;
+    try {
+      await vector.decode();
+      if (vector.naturalWidth && vector.naturalHeight) image.after(vector);
+    } catch {
+      // Browsers without PDF image support already have the PNG.
+    }
+  }
   function show(n) {
     if (n < 0 || n >= pages.length || n === current) return;
     if (current >= 0) {
@@ -209,6 +225,7 @@ function player() {
     current = n;
     message.hidden = true;
     pages[n].hidden = false;
+    pages[n].querySelectorAll("img[data-pdf]").forEach(tryVector);
     document.title = "Slide " + (n + 1) + " / " + pages.length;
     videos().forEach((v) => {
       v.onerror = () =>
@@ -300,6 +317,10 @@ function run(args) {
   }
   add(header);
   slides.forEach(({ page, w, h, movies }, i) => {
+    // Flatten no additional content into the PDF. Strip actions, attachments
+    // and movie annotations from this in-memory copy before serialization.
+    for (const annotation of page.annotations.js)
+      page.removeAnnotation(annotation);
     const ratio = w / h;
     const size = $.NSMakeSize(1920, Math.round(1920 / ratio));
     const image = page.thumbnailOfSizeForBox(size, 1);
@@ -320,8 +341,15 @@ function run(args) {
         100 * ratio +
         'vh)">\n',
     );
+    const vector = page.dataRepresentation;
+    add('<img loading="lazy" ');
+    if (vector && Number(vector.length)) {
+      add('data-pdf="data:application/pdf;base64,');
+      html.appendData(vector.base64EncodedDataWithOptions(0));
+      add('" ');
+    }
     add(
-      '<img loading="lazy" alt="' +
+      'alt="' +
         escapeHTML(str(page.string) || "Slide " + (i + 1)) +
         '" src="data:image/png;base64,',
     );
