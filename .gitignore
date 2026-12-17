@@ -1,0 +1,16 @@
+.env*
+node_modules/
+__pycache__/
+*.db
+build/
+.venv/
+.DS_Store
+*.aux
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.slides.html
+*.shortcut
+example.pdf

@@ -1,0 +1,21 @@
+# Repository Map
+
+## Overview
+Beamer Web turns a pdfLaTeX Beamer talk and its local movies into an offline browser presentation. The exporter runs on macOS.
+
+## Architecture & Module Boundaries
+- `beamer-web.js` contains a JavaScript for Automation exporter and the browser player embedded in each export.
+- `package_shortcut.py` wraps that same exporter for Finder. Keep a single copy of the conversion logic.
+- `example.tex`, `wave.png` and `wave.mp4` form the reproducible playback example.
+- `tests/` covers packaging, player behavior and local WebKit playback.
+
+## Key Invariants
+- A PDF annotation identifies only a simple MP4 basename. Never evaluate PDF text, follow paths from annotations or invoke a shell with them.
+- Keep slides and media self-contained. The player must work without a server or network.
+- Validate before replacing an export. Preserve unrelated files. Never sign a shortcut containing user material.
+
+## Deeper Docs
+See README.md for setup, checks, supported input, release steps and limits.
+
+## Out of Bounds
+Never commit personal talks, downloaded correspondence, generated presentations or signing output. Keep macOS checks on a local Mac.
