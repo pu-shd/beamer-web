@@ -113,9 +113,16 @@ section{position:relative;overflow:hidden;background:white}
 img{width:100%;height:100%;display:block}
 video{position:absolute;background:black;object-fit:contain}
 video:focus-visible{outline:3px solid #0af;outline-offset:-3px}
-#message{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);padding:.5rem 1rem;background:#101e2f;border-radius:.5rem}
+#fullscreen{position:fixed;top:14px;right:14px;z-index:2;display:flex;align-items:center;gap:9px;padding:10px 14px;border:1px solid #ffffff45;border-radius:9px;background:#10283bf2;color:#fff;box-shadow:0 2px 9px #0002;font:600 14px system-ui;cursor:pointer;transition:opacity .18s}
+#fullscreen::before{content:"";width:15px;height:12px;border:2px solid;border-radius:2px;mask:linear-gradient(90deg,#000 30%,transparent 30% 70%,#000 70%) intersect,linear-gradient(#000 36%,transparent 36% 64%,#000 64%)}
+#fullscreen:hover{background:#00746c}
+#fullscreen:focus-visible{outline:3px solid #0af;outline-offset:3px}
+#fullscreen.idle:not(:focus-visible){opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#fullscreen{transition:none}}
+#message{position:fixed;z-index:3;bottom:1rem;left:50%;transform:translateX(-50%);padding:.5rem 1rem;background:#101e2f;border-radius:.5rem}
 </style>
 <body><noscript>Enable JavaScript to present these slides.</noscript>
+<button id="fullscreen" type="button" aria-keyshortcuts="F" title="Toggle presentation full screen (F)">Full screen</button>
 <div id="message" role="alert" hidden></div>\n`;
 
 function player() {
@@ -129,6 +136,38 @@ function player() {
     message.textContent = text;
     message.hidden = false;
   }
+  const fullscreen = document.getElementById("fullscreen");
+  let hideTimer;
+  function revealControl() {
+    fullscreen.classList.remove("idle");
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => fullscreen.classList.add("idle"), 3000);
+  }
+  function syncFullscreen() {
+    fullscreen.textContent = document.fullscreenElement
+      ? "Exit full screen"
+      : "Full screen";
+    revealControl();
+  }
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      warn(
+        "Use the browser’s View menu to Enter Full Screen or press Esc to exit.",
+      );
+    }
+  }
+  fullscreen.addEventListener("click", () => {
+    // Leave Space available for slide navigation after activating the button.
+    fullscreen.blur();
+    return toggleFullscreen();
+  });
+  document.addEventListener("fullscreenchange", syncFullscreen);
+  document.addEventListener("pointermove", revealControl);
+  document.addEventListener("pointerdown", revealControl);
+  syncFullscreen();
   function mediaURL(id) {
     if (!urls.has(id)) {
       const el = document.getElementById("clip" + id);
@@ -196,9 +235,16 @@ function player() {
       )
         return;
       const key = e.key.toLowerCase();
-      if (key === " " && e.target instanceof HTMLVideoElement) return;
-      if (["arrowright", "pagedown", " "].includes(key)) show(current + 1);
-      else if (["arrowleft", "pageup"].includes(key)) show(current - 1);
+      if (
+        key === " " &&
+        (e.target instanceof HTMLVideoElement || e.target === fullscreen)
+      )
+        return;
+      if (key === " ") show(current + (e.shiftKey ? -1 : 1));
+      else if (["arrowright", "arrowdown", "pagedown"].includes(key))
+        show(current + 1);
+      else if (["arrowleft", "arrowup", "pageup"].includes(key))
+        show(current - 1);
       else if (key === "home") show(0);
       else if (key === "end") show(pages.length - 1);
       else if (key === "k" && !e.repeat) {
@@ -207,12 +253,7 @@ function player() {
           v.play().catch(() => warn("Click Play on the video."));
         else if (v) v.pause();
       } else if (key === "f" && !e.repeat) {
-        if (document.fullscreenElement) document.exitFullscreen();
-        else if (document.documentElement.requestFullscreen)
-          document.documentElement
-            .requestFullscreen()
-            .catch(() => warn("Use View > Enter Full Screen."));
-        else warn("Use View > Enter Full Screen.");
+        toggleFullscreen();
       } else return;
       e.preventDefault();
     },

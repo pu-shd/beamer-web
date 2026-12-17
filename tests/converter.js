@@ -62,3 +62,100 @@ test("malformed annotations cannot spill into a neighboring slide", () => {
 test("PDF text cannot terminate alt attributes or insert HTML", () => {
   assert.equal(context.escape('"><script>&'), "&quot;&gt;&lt;script&gt;&amp;");
 });
+
+// Exercise the actual embedded player without granting a browser fullscreen permissions.
+function startPlayer(denied = false) {
+  const events = {};
+  const button = {
+    classList: { add() {}, remove() {} },
+    addEventListener(name, fn) {
+      events[name] = fn;
+    },
+    blur() {},
+  };
+  const message = { hidden: true };
+  const pages = [0, 1, 2].map(() => ({
+    hidden: true,
+    querySelectorAll: () => [],
+  }));
+  function change(element) {
+    document.fullscreenElement = element;
+    events.fullscreenchange?.();
+  }
+  const document = {
+    fullscreenElement: null,
+    documentElement: {
+      async requestFullscreen() {
+        if (denied) throw new Error("Permission denied");
+        change(this);
+      },
+    },
+    async exitFullscreen() {
+      change(null);
+    },
+    querySelectorAll: () => pages,
+    getElementById: (id) => (id === "fullscreen" ? button : message),
+    addEventListener(name, fn) {
+      events[name] = fn;
+    },
+  };
+  const env = {
+    document,
+    HTMLVideoElement: class {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  vm.runInNewContext("(" + context.player.toString() + ")()", env);
+  function press(key, options = {}) {
+    let prevented = false;
+    events.keydown({
+      key,
+      preventDefault() {
+        prevented = true;
+      },
+      ...options,
+    });
+    return prevented;
+  }
+  return { press, document, button, message, events, change };
+}
+
+test("the button and F share whole-deck fullscreen and stay in sync after Esc", async () => {
+  const { button, events, document, press, change } = startPlayer();
+  assert.equal(button.textContent, "Full screen");
+  await events.click();
+  assert.equal(document.fullscreenElement, document.documentElement);
+  assert.equal(button.textContent, "Exit full screen");
+  change(null);
+  assert.equal(button.textContent, "Full screen");
+  press("f");
+  assert.equal(document.fullscreenElement, document.documentElement);
+  press("F");
+  assert.equal(document.fullscreenElement, null);
+  assert.equal(press(" ", { target: button }), false);
+  assert.equal(document.title, "Slide 1 / 3");
+});
+
+test("a rejected fullscreen request leaves the presenter with a usable fallback", async () => {
+  const { message, events } = startPlayer(true);
+  await events.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(message.hidden, false);
+  assert.match(message.textContent, /View.*Full Screen/);
+});
+
+test("presenter keys step through overlays and respect the deck boundaries", () => {
+  const { press, document } = startPlayer();
+  for (const key of ["ArrowRight", "ArrowDown", "PageDown", " "]) press(key);
+  assert.equal(document.title, "Slide 3 / 3");
+  press(" ", { shiftKey: true });
+  assert.equal(document.title, "Slide 2 / 3");
+  press("ArrowUp");
+  assert.equal(document.title, "Slide 1 / 3");
+  press("End");
+  press("PageUp");
+  assert.equal(document.title, "Slide 2 / 3");
+  press("Home");
+  press("ArrowLeft");
+  assert.equal(document.title, "Slide 1 / 3");
+});

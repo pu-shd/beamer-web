@@ -15,6 +15,7 @@ final class Check: NSObject, WKNavigationDelegate {
     let config = WKWebViewConfiguration()
     // The test window has no hardware click.
     config.mediaTypesRequiringUserActionForPlayback = []
+    config.preferences.isElementFullscreenEnabled = true
     web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720), configuration: config)
     self.path = path
     self.imagePath = imagePath
@@ -30,6 +31,10 @@ final class Check: NSObject, WKNavigationDelegate {
         let play = """
           const v = document.querySelector('video')
           const slides = document.querySelectorAll('section')
+          const button = document.getElementById('fullscreen')
+          if (button?.tagName !== 'BUTTON' || button.textContent !== 'Full screen' ||
+              button.getAttribute('aria-keyshortcuts') !== 'F' || button.getBoundingClientRect().width < 80)
+              throw new Error('Missing accessible full screen button')
           const box = v.getBoundingClientRect()
           if (slides.length !== 2 || slides[0].hidden || !slides[1].hidden ||
               !v.controls || !v.playsInline || !v.src.startsWith('blob:') ||
@@ -106,7 +111,33 @@ final class Check: NSObject, WKNavigationDelegate {
           return true
           """
         _ = try await web.callAsyncJavaScript(advance, arguments: [:], in: nil, contentWorld: .page)
-        print("PASS WebKit offline playback, geometry, seeking, navigation and pause")
+        // Fullscreen must include both the movie and its surrounding slide.
+        let fullscreen = """
+          const button = document.querySelector('#fullscreen')
+          // The idle control must not intercept clicks on the author's slide.
+          button.classList.add('idle')
+          if (getComputedStyle(button).pointerEvents !== 'none') throw new Error('Idle button blocks clicks')
+          document.dispatchEvent(new PointerEvent('pointermove'))
+          if (button.classList.contains('idle')) throw new Error('Button stayed hidden after pointer movement')
+          const changed = () => new Promise((resolve, reject) => {
+            document.addEventListener('fullscreenchange', resolve, {once:true})
+            document.addEventListener('fullscreenerror', () => reject(new Error('Fullscreen denied')), {once:true})
+          })
+          const entered = changed()
+          button.click()
+          await entered
+          if (document.fullscreenElement !== document.documentElement || button.textContent !== 'Exit full screen')
+            throw new Error('Fullscreen did not include the complete slide')
+          const exited = changed()
+          document.dispatchEvent(new KeyboardEvent('keydown',{key:'f'}))
+          await exited
+          if (document.fullscreenElement || button.textContent !== 'Full screen')
+            throw new Error('Failed to exit fullscreen')
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(
+          fullscreen, arguments: [:], in: nil, contentWorld: .page)
+        print("PASS WebKit offline playback, geometry, seeking, navigation, pause and full screen")
         exit(0)
       } catch {
         print(error as NSError, (error as NSError).userInfo)
