@@ -1,0 +1,125 @@
+// Exercise the standalone file with no access to the source PDF or movie.
+// Developer check only. Authors and presenters do not need Swift or Xcode.
+import AppKit
+import WebKit
+
+@MainActor
+final class Check: NSObject, WKNavigationDelegate {
+  let web: WKWebView
+  let host = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let path: URL
+  let imagePath: URL
+  init(_ path: URL, _ imagePath: URL) {
+    let config = WKWebViewConfiguration()
+    // The test window has no hardware click.
+    config.mediaTypesRequiringUserActionForPlayback = []
+    web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720), configuration: config)
+    self.path = path
+    self.imagePath = imagePath
+    super.init()
+    host.contentView = web
+    host.orderFront(nil)
+    web.navigationDelegate = self
+    web.loadFileURL(path, allowingReadAccessTo: path)
+  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    Task {
+      do {
+        let play = """
+          const v = document.querySelector('video')
+          const slides = document.querySelectorAll('section')
+          const box = v.getBoundingClientRect()
+          if (slides.length !== 2 || slides[0].hidden || !slides[1].hidden ||
+              !v.controls || !v.playsInline || !v.src.startsWith('blob:') ||
+              Math.abs(box.x - 80) > 1 || Math.abs(box.y - 173.57) > 1 ||
+              Math.abs(box.width - 705.6) > 1 || Math.abs(box.height - 396.9) > 1)
+              throw new Error('Placement or controls failed ' + JSON.stringify(box))
+          await document.querySelector('img').decode()
+          if (!v.poster) throw new Error('Missing PDF poster')
+          const poster = new Image()
+          poster.src = v.poster
+          await poster.decode()
+          if (poster.width < 1000 || poster.height < 590) throw new Error('Bad poster dimensions')
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(play, arguments: [:], in: nil, contentWorld: .page)
+        let image = try await web.takeSnapshot(configuration: nil)
+        guard let data = image.tiffRepresentation,
+          let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        else { fatalError("No snapshot") }
+        try png.write(to: imagePath)
+        let start = """
+          const v = document.querySelector('video')
+          v.volume = 0.01
+          await v.play()
+          return v.duration
+          """
+        let duration = try await web.callAsyncJavaScript(
+          start, arguments: [:], in: nil, contentWorld: .page)
+        guard let seconds = duration as? Double, abs(seconds - 8) < 0.1 else {
+          fatalError("Unexpected duration")
+        }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        let seek = """
+          const v = document.querySelector('video')
+          if (v.currentTime <= 0 || v.paused || v.videoWidth !== 1280) throw new Error('Did not play')
+          v.pause()
+          await new Promise(resolve => { v.onseeked = resolve; v.currentTime = 4.5 })
+          if (Math.abs(v.currentTime-4.5) > .1) throw new Error('Seek failed')
+          // WKWebView snapshots can omit the accelerated video layer. Inspect the decoded frame.
+          const canvas = document.createElement('canvas')
+          canvas.width = v.videoWidth
+          canvas.height = v.videoHeight
+          const ctx = canvas.getContext('2d')
+          // Frame-accurate seeking can land on an adjacent sample. Wait for a
+          // decoded frame and check the dot beside the thin vertical line.
+          await v.play()
+          let found = false
+          for (let i = 0; i < 12 && !found; i++) {
+            await new Promise(resolve => v.requestVideoFrameCallback(resolve))
+            ctx.drawImage(v, 0, 0)
+            const pixels = ctx.getImageData(630, 465, 1, 120).data
+            for (let j = 0; j < pixels.length; j += 4) {
+              if (pixels[j] > 210 && pixels[j+1] > 130 && pixels[j+2] < 130) found = true
+            }
+          }
+          v.pause()
+          if (!found) throw new Error('Missing moving dot after seek')
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(seek, arguments: [:], in: nil, contentWorld: .page)
+        let advance = """
+          const v = document.querySelector('video')
+          const press = key => document.dispatchEvent(new KeyboardEvent('keydown', {key}))
+          v.volume = 0.01
+          await v.play()
+          press('ArrowRight')
+          if (!v.paused || document.title !== 'Slide 2 / 2') throw new Error('Audio leak on advance')
+          press('ArrowLeft')
+          if (v.closest('section').hidden || v.currentTime < 4 || !v.paused) throw new Error('Return failed')
+          press('k')
+          if (v.paused) throw new Error('Resume failed')
+          press('k')
+          if (!v.paused) throw new Error('Pause failed')
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(advance, arguments: [:], in: nil, contentWorld: .page)
+        print("PASS WebKit offline playback, geometry, seeking, navigation and pause")
+        exit(0)
+      } catch {
+        print(error as NSError, (error as NSError).userInfo)
+        exit(1)
+      }
+    }
+  }
+}
+let app = NSApplication.shared
+let check = Check(
+  URL(fileURLWithPath: CommandLine.arguments[1]), URL(fileURLWithPath: CommandLine.arguments[2]))
+DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+  print("Timed out")
+  exit(1)
+}
+app.run()

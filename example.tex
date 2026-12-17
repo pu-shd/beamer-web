@@ -1,0 +1,33 @@
+\documentclass[aspectratio=169,12pt]{beamer}
+\usepackage{multimedia}
+\setbeamertemplate{navigation symbols}{}
+\definecolor{ink}{HTML}{10283B}
+\definecolor{sea}{HTML}{00746C}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamerfont{frametitle}{series=\bfseries,size=\LARGE}
+% The label matches the MP4 basename. The second argument is the PDF poster.
+\newcommand{\clip}[2]{\movie[label=#1]{#2}{#1}}
+
+\begin{document}
+\begin{frame}{How does a wave travel?}
+  \begin{columns}[onlytextwidth,c]
+    \begin{column}{.63\textwidth}
+      \clip{wave.mp4}{\includegraphics[width=\linewidth]{wave.png}}
+    \end{column}
+    \begin{column}{.32\textwidth}
+      \textcolor{sea}{\textbf{Watch the dot.}}\par\medskip
+      The wave moves to the right. Which way does the orange dot move?
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{The dot moves up and down}
+  The dot stays at the same horizontal position $x$. The wave carries a disturbance to the right at speed $v$.
+  \[
+    y(x,t) = A\sin\!\left(\frac{2\pi}{\lambda}(x-vt)\right)
+  \]
+  \textcolor{sea}{\textbf{One period takes four seconds.}}\enspace
+  In that time the wave travels one wavelength $\lambda$ and the dot completes one cycle.
+\end{frame}
+\end{document}

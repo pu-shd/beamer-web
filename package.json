@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "check": "prettier --check beamer-web.js tests/*.js && node --check beamer-web.js && tsc --noEmit --allowJs --checkJs --target es2022 --module esnext --skipLibCheck beamer-web.js jxa.d.ts && node --test tests/*.js"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}
