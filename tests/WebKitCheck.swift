@@ -124,6 +124,38 @@ final class Check: NSObject, WKNavigationDelegate {
           return true
           """
         _ = try await web.callAsyncJavaScript(advance, arguments: [:], in: nil, contentWorld: .page)
+        // Exercise PDF link hit testing after the image scales, not just keyboard events.
+        let controls = """
+          const pages = document.querySelectorAll('section')
+          const dialog = document.querySelector('#locator')
+          const input = dialog.querySelector('input')
+          function click(action, page) {
+            const b = document.querySelector('section:not([hidden]) button[data-action="'+action+'"]')
+            if (!b || !b.getAttribute('aria-label')) throw new Error('Missing control '+action)
+            const r = b.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)
+            if (hit !== b) throw new Error('Control blocked: '+action)
+            hit.click()
+            if (pages[page-1].hidden) throw new Error('Wrong destination from '+action)
+          }
+          click('page-2',2)
+          click('back',1)
+          click('forward',2)
+          click('jump',2)
+          if (!dialog.open) throw new Error('No page picker')
+          input.value='1'
+          dialog.querySelector('form').requestSubmit()
+          if (pages[0].hidden || dialog.open) throw new Error('Page picker failed')
+          click('find',1)
+          if (!dialog.open) throw new Error('No search box')
+          input.value='up and down'
+          dialog.querySelector('form').requestSubmit()
+          if (pages[1].hidden || dialog.open) throw new Error('Text search failed')
+          click('page-1',1)
+          return true
+          """
+        _ = try await web.callAsyncJavaScript(
+          controls, arguments: [:], in: nil, contentWorld: .page)
         // Fullscreen must include both the movie and its surrounding slide.
         let fullscreen = """
           const button = document.querySelector('#fullscreen')
@@ -150,7 +182,8 @@ final class Check: NSObject, WKNavigationDelegate {
           """
         _ = try await web.callAsyncJavaScript(
           fullscreen, arguments: [:], in: nil, contentWorld: .page)
-        print("PASS WebKit offline playback, geometry, seeking, navigation, pause and full screen")
+        print(
+          "PASS WebKit PDF/PNG, playback, seeking, links, history, jump, search and full screen")
         exit(0)
       } catch {
         print(error as NSError, (error as NSError).userInfo)

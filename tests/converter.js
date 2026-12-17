@@ -102,6 +102,7 @@ function startPlayer(denied = false) {
   const env = {
     document,
     HTMLVideoElement: class {},
+    Element: class {},
     setTimeout: () => 1,
     clearTimeout() {},
   };
@@ -158,4 +159,52 @@ test("presenter keys step through overlays and respect the deck boundaries", () 
   press("Home");
   press("ArrowLeft");
   assert.equal(document.title, "Slide 1 / 3");
+});
+
+// PDFKit returns opaque page objects. Only resolved local destinations are safe.
+function link(action) {
+  const p = page("ignored");
+  const item = p.annotations.objectAtIndex();
+  item.type = "Link";
+  item.action = action;
+  p.annotations.objectAtIndex = () => item;
+  return context.layout(p, 1, null, [], {
+    pageCount: "3",
+    indexForPage: (v) => v,
+  }).links;
+}
+test("internal PDF jumps retain their location relative to the crop box", () => {
+  const [item] = link({ className: "PDFActionGoTo", destination: { page: 2 } });
+  assert.equal(item.action, "page-3");
+  assert.equal(item.left, 0.25);
+  assert.equal(item.width, 0.5);
+  assert.ok(Math.abs(item.top - 0.3) < 1e-6);
+});
+test("unresolved jumps, scripts, remote files and URLs never become browser controls", () => {
+  for (const action of [
+    null,
+    { className: "PDFActionGoTo", destination: { page: 4 } },
+    { className: "PDFActionRemoteGoTo" },
+    { className: "PDFActionURL" },
+    { className: "PDFActionJavaScript" },
+    { className: "PDFActionNamed", name: "9" },
+  ])
+    assert.equal(link(action).length, 0);
+});
+test("only known PDFKit named actions are mapped to presentation operations", () => {
+  for (const [i, action] of [
+    "next",
+    "previous",
+    "first",
+    "last",
+    "back",
+    "forward",
+    "jump",
+    "find",
+  ].entries()) {
+    assert.equal(
+      link({ className: "PDFActionNamed", name: String(i + 1) })[0].action,
+      action,
+    );
+  }
 });
