@@ -2,7 +2,7 @@
 
 Place a movie in LaTeX. Compile the talk as usual. Run one Mac shortcut to get **one offline HTML file** with inline video, play, pause, volume and scrubbing. Present it in Safari. Keep the PDF as a handout with still images.
 
-[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.3.0/example.zip)
+[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.3.1/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.3.1/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.3.1/example.zip)
 
 Open the downloaded HTML in a browser. Choose **Full screen** in the top right, click the wave to play, press **K** to pause and press **→** to advance. No installation is needed to view it. The eight-second example contains two quiet tones. Try the navigation symbols in the bottom right and the magnifying glass to find “dot”.
 
@@ -82,7 +82,7 @@ Choose **H.264/AVC in MP4** with optional **AAC** audio. For best portability, u
 
 ### Terminal option
 
-Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.3.0/beamer-web.js) and run the following from its folder. The shortcut contains this same code.
+Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.3.1/beamer-web.js) and run the following from its folder. The shortcut contains this same code.
 
 ```sh
 /usr/bin/osascript -l JavaScript beamer-web.js "/path/to/talk.pdf"
@@ -108,6 +108,19 @@ The converter reads link rectangles and destinations from the compiled PDF. Butt
 | Curved arrows | Step back or forward through the pages you visited |
 | Magnifying glass | Find the next page containing the entered text, wrapping to the beginning |
 
+**Some symbols have two destinations.** For example, the left half of the stacked frame icon jumps to the first slide of a frame and the right half jumps to the last. The highlight surrounds the whole icon. Its thicker edge indicates which side is active.
+
+### Theme compatibility
+
+Beamer Web uses the PDF’s link positions, so the controls can move with a theme’s sidebar or footer. In macOS WebKit we checked both pages of sample decks in 28 built-in themes at 4∶3 and 16∶9, including default, Berkeley, Frankfurt, Madrid and Warsaw. We also checked Metropolis, which hides navigation symbols by default. To show them, put the second line after the theme selection.
+
+```tex
+\usetheme{metropolis}
+\setbeamertemplate{navigation symbols}[default]
+```
+
+Custom symbols with different link geometry keep their PDF link rectangles. They may have a less precise highlight. If your theme omits the symbols, keyboard navigation still works. Re-export existing HTML files with the updated shortcut to apply the alignment fix.
+
 Search uses text extracted from the PDF. Formulas, scanned pages and unusual font encodings may have little searchable text. Controls vary by theme. The converter creates a button only for a supported link in the source PDF. It ignores external URLs, file launch actions, PDF scripts and unsupported actions. Keep the original PDF for readers who need external links.
 
 **Overlays advance in PDF order.** If a frame with `\pause` or `\only` generates three pages, they appear as three successive steps. A handout PDF that collapses overlays cannot recover those steps. Browser controls handle video playback. PDF transitions, autoplay, loop settings and presenter notes do not transfer.
@@ -127,8 +140,8 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and twelve portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and fourteen portable tests. CI runs those checks on Linux.
 
-On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 and Xcode with Swift 6.4, run `make check-mac`. It adds seven file conversion tests and one WebKit test. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
+On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 and Xcode with Swift 6.4, run `make check-mac`. It adds eight file conversion tests and one WebKit test. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 
 `make shortcut` creates an unsigned file for inspection. For a release, `make sign` sends the generated shortcut code to [Apple for validation](https://support.apple.com/guide/shortcuts-mac/apd455c82f02/mac) and writes the signed shortcut in `build/`. Signing never includes the sample talk or user files. Publish the signed file, sample HTML and an example zip containing only the TeX source, PDF, poster and MP4.
