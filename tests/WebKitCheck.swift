@@ -46,8 +46,34 @@ final class Check: NSObject, WKNavigationDelegate {
           for (let i = 0; i < 50 && !slides[0].querySelector('.vector'); i++)
             await new Promise(resolve => setTimeout(resolve, 20))
           const vector = slides[0].querySelector('.vector')
-          if (!vector?.src.startsWith('data:application/pdf') || vector.offsetWidth !== 1280)
+          if (!vector?.src.startsWith('data:application/pdf'))
             throw new Error('Missing vector slide')
+          // WebKit rounds PDF image dimensions up to integer points. The
+          // painted page inside that image must still line up with its links.
+          const vr = vector.getBoundingClientRect()
+          const sr = slides[0].getBoundingClientRect()
+          if (Math.abs(vr.width*453.543/vector.naturalWidth-sr.width) > .1 ||
+              Math.abs(vr.height*255.118/vector.naturalHeight-sr.height) > .1 ||
+              Math.abs(vr.bottom-sr.bottom) > .1)
+            throw new Error('Vector page drift relative to HTML hotspots')
+          const buttons = slides[0].querySelectorAll('.symbol')
+          if (buttons.length !== 20) throw new Error('Navigation toolbar not recognized')
+          for (const b of buttons) {
+            const r = b.getBoundingClientRect()
+            if (document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) !== b)
+              throw new Error('Symbol is not clickable')
+            if (b.dataset.side === 'start') {
+              const other = b.nextElementSibling
+              const center = el => {
+                el.focus()
+                const style = getComputedStyle(el,'::after')
+                return el.getBoundingClientRect().x + parseFloat(style.left)
+              }
+              if (other.dataset.side !== 'end' || Math.abs(center(b)-center(other)) > .1)
+                throw new Error('Split symbol has two different highlight centers')
+              other.blur()
+            }
+          }
           if (!v.poster) throw new Error('Missing PDF poster')
           const poster = new Image()
           poster.src = v.poster

@@ -83,6 +83,84 @@ function linkTarget(action, doc) {
   }
 }
 
+// beamerbasenavigationsymbols.tex draws 20pt groups over consecutive
+// 7.5pt-high link boxes. Entries are [click width, glyph center] in TeX pt.
+// Repeated centers mean two different actions share one printed glyph.
+const symbols = [
+  [
+    [6, 3],
+    [8, 10],
+    [6, 17],
+  ], // slide
+  [
+    [5, 3],
+    [5, 10],
+    [5, 10],
+    [5, 17],
+  ], // frame, subsection or section
+  [
+    [9, 10],
+    [11, 10],
+  ], // document
+  [
+    [5, 5.5],
+    [5, 5.5],
+    [3.5, 14],
+    [6.5, 14],
+  ], // document and appendix
+  [
+    [7, 3.5],
+    [6, 10],
+    [7, 16.5],
+  ], // history and search
+];
+
+function alignSymbols(links, w, h) {
+  const pt = 72 / 72.27; // PDF coordinates are in big points
+  const dx = pt / w,
+    dy = pt / h;
+  for (let i = 0; i < links.length; i++) {
+    const first = links[i];
+    // pdfTeX expands every edge by the configured link margin. Infer it
+    // from the height, then require the entire group to match in both axes.
+    const margin = (first.height / dy - 7.5) / 2;
+    if (margin < -0.01 || margin > 3) continue;
+    for (const group of symbols) {
+      let offset = 0;
+      const matches = group.every(([width], j) => {
+        const link = links[i + j];
+        if (
+          !link ||
+          Math.abs((link.top - first.top) / dy) > 0.01 ||
+          Math.abs((link.height - first.height) / dy) > 0.01 ||
+          Math.abs((link.left - first.left) / dx - offset) > 0.01 ||
+          Math.abs(link.width / dx - width - 2 * margin) > 0.01
+        )
+          return false;
+        offset += width;
+        return true;
+      });
+      if (!matches) continue;
+      const left = first.left + margin * dx;
+      const top = first.top + margin * dy;
+      offset = 0;
+      group.forEach(([width, center], j) => {
+        const link = links[i + j];
+        link.left = left + offset * dx;
+        link.width = width * dx;
+        link.top = top;
+        link.height = 7.5 * dy;
+        link.center = (center - offset) / width;
+        if (group[j + 1] && group[j + 1][1] === center) link.side = "start";
+        if (group[j - 1] && group[j - 1][1] === center) link.side = "end";
+        offset += width;
+      });
+      i += group.length - 1;
+      break;
+    }
+  }
+}
+
 function layout(page, n, folder, clips, doc) {
   const box = page.boundsForBox(1); // PDF crop box, in points from the lower left
   const w = box.size.width,
@@ -117,7 +195,7 @@ function layout(page, n, folder, clips, doc) {
         top + height > 0 &&
         [left, top, width, height].every(Number.isFinite)
       )
-        links.push({ action, ...position });
+        links.push({ action, ...position, center: undefined, side: undefined });
       continue;
     }
     if (
@@ -147,6 +225,7 @@ function layout(page, n, folder, clips, doc) {
     }
     movies.push({ id, name, ...position });
   }
+  alignSymbols(links, w, h);
   return { page, w, h, movies, links };
 }
 
@@ -180,9 +259,15 @@ const header =
 body{margin:0;background:#000;color:white;display:grid;height:100vh;place-items:center;overflow:hidden;font:18px system-ui}
 section{position:relative;overflow:hidden;background:white}
 img{width:100%;height:100%;display:block}
-.vector{position:absolute;inset:0;background:white;pointer-events:none}
+.vector{position:absolute;inset:auto auto 0 0;background:white;pointer-events:none}
 .jump{position:absolute;appearance:none;padding:0;border:0;background:transparent;cursor:pointer;border-radius:3px}
-.jump:hover,.jump:focus-visible{background:#00958e33;outline:2px solid #00746c;z-index:1}
+.jump:is(:hover,:focus-visible){outline:none;z-index:1}
+.jump:is(:hover,:focus-visible)::after{content:"";position:absolute;inset:0;pointer-events:none;background:#00958e20;box-shadow:inset 0 0 0 1.5px #00746c;border-radius:3px}
+.symbol:is(:hover,:focus-visible)::after{inset:53.333% auto auto var(--center);height:94%;aspect-ratio:1;transform:translate(-50%,-50%);box-shadow:inset 0 0 0 1px #00746c}
+.symbol[data-side=start]::after{border-left:1.5px solid #00746c;box-sizing:border-box}
+.symbol[data-side=end]::after{border-right:1.5px solid #00746c;box-sizing:border-box}
+.jump:focus-visible::after{outline:2px solid #00746c;outline-offset:1px}
+@media(forced-colors:active){.jump:is(:hover,:focus-visible)::after{outline:2px solid Highlight}}
 dialog{border:none;border-radius:12px;color:#10283b;padding:24px;width:min(340px,80vw);box-shadow:0 8px 36px #0004}
 dialog::backdrop{background:#09192e66}
 dialog label{font-weight:600}
@@ -294,7 +379,20 @@ function player() {
     delete image.dataset.pdf;
     try {
       await vector.decode();
-      if (vector.naturalWidth && vector.naturalHeight) image.after(vector);
+      if (!vector.naturalWidth || !vector.naturalHeight) return;
+      // WebKit pads PDF images to whole points on the top and right.
+      // Scale that padding outside the clipped slide, keeping the origin fixed.
+      const { pdfWidth, pdfHeight } = image.dataset;
+      const w = Number(pdfWidth),
+        h = Number(pdfHeight);
+      if (
+        vector.naturalWidth === Math.ceil(w) &&
+        vector.naturalHeight === Math.ceil(h)
+      ) {
+        vector.style.width = (100 * vector.naturalWidth) / w + "%";
+        vector.style.height = (100 * vector.naturalHeight) / h + "%";
+      }
+      image.after(vector);
     } catch {
       // Browsers without PDF image support already have the PNG.
     }
@@ -518,7 +616,13 @@ function run(args) {
     const vector = page.dataRepresentation;
     add('<img loading="lazy" ');
     if (vector && Number(vector.length)) {
-      add('data-pdf="data:application/pdf;base64,');
+      add(
+        'data-pdf-width="' +
+          w +
+          '" data-pdf-height="' +
+          h +
+          '" data-pdf="data:application/pdf;base64,',
+      );
       html.appendData(vector.base64EncodedDataWithOptions(0));
       add('" ');
     }
@@ -531,8 +635,14 @@ function run(args) {
     add('">\n');
     links.forEach((link) => {
       const label = linkLabel(link.action);
+      const symbol = link.center !== undefined;
+      const side = link.side ? ' data-side="' + link.side + '"' : "";
       add(
-        '<button type="button" class="jump" data-action="' +
+        '<button type="button" class="jump' +
+          (symbol ? " symbol" : "") +
+          '"' +
+          side +
+          ' data-action="' +
           link.action +
           '" aria-label="' +
           label +
@@ -540,6 +650,7 @@ function run(args) {
           label +
           '" style="' +
           positionCSS(link) +
+          (symbol ? ";--center:" + link.center * 100 + "%" : "") +
           '"></button>\n',
       );
     });
