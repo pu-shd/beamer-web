@@ -27,8 +27,33 @@ function regular(path) {
   );
 }
 
+// A movie label is a path relative to the PDF. Every component starts with a
+// letter or digit, so labels cannot express "..", hidden folders, absolute
+// paths or a home directory.
+const clipLabel =
+  /^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9][a-zA-Z0-9_.-]*\.mp4$/i;
+
+// Walk the label one component at a time without following symbolic links,
+// so a label reaches only files stored inside the talk's folder.
+function localClip(folder, name) {
+  const parts = name.split("/");
+  let url = folder;
+  parts.forEach((part, i) => {
+    url = url.URLByAppendingPathComponent(part);
+    const path = str(url.path);
+    const last = i === parts.length - 1;
+    if (
+      !fm.fileExistsAtPath(path) ||
+      str(fm.attributesOfItemAtPathError(path, null).fileType) !==
+        (last ? "NSFileTypeRegular" : "NSFileTypeDirectory")
+    )
+      fail("Expected a local MP4 at " + name + " relative to the PDF");
+  });
+  return str(url.path);
+}
+
 function checkClip(path, name) {
-  if (!regular(path)) fail("Expected a local MP4 beside the PDF: " + name);
+  if (!regular(path)) fail("Expected a local MP4 at " + name);
   const asset = $.NSClassFromString("AVURLAsset").alloc.initWithURLOptions(
     $.NSURL.fileURLWithPath(path),
     $({}),
@@ -210,16 +235,17 @@ function layout(page, n, folder, clips, doc) {
     )
       fail("Movie extends outside page " + n);
 
-    // PDFKit exposes the Beamer label (/T). Never follow file paths from a PDF.
+    // PDFKit exposes the Beamer label (/T). Resolve it only within the PDF's
+    // folder and never follow the movie's own file specification.
     const name = str(a.userName);
-    if (
-      typeof name !== "string" ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.mp4$/i.test(name)
-    )
-      fail("Use a simple MP4 filename as the movie label on page " + n);
+    if (typeof name !== "string" || !clipLabel.test(name))
+      fail(
+        "Use an MP4 filename or a relative path such as movies/wave.mp4 as the movie label on page " +
+          n,
+      );
     let id = clips.findIndex((clip) => clip.name === name);
     if (id < 0) {
-      const path = folder.URLByAppendingPathComponent(name).path;
+      const path = localClip(folder, name);
       checkClip(path, name);
       id = clips.push({ name, path }) - 1;
     }

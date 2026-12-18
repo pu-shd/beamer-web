@@ -218,6 +218,85 @@ The dot moves vertically.
             self.assertNotIn(b"test-untrusted", pdf)
             self.assertIn("data:image/png;base64,", page)
 
+    def compile(self, source: str) -> None:
+        """Typeset source beside the test PDF and replace the PDF with the result."""
+        folder = self.pdf.parent
+        (folder / "deck.tex").write_text(source)
+        subprocess.run(
+            [
+                "pdflatex",
+                "-no-shell-escape",
+                "-interaction=batchmode",
+                "-halt-on-error",
+                "deck.tex",
+            ],
+            cwd=folder,
+            check=True,
+            timeout=60,
+            capture_output=True,
+        )
+        (folder / "deck.pdf").replace(self.pdf)
+
+    SUBFOLDERS = r"""\documentclass{beamer}
+\usepackage{multimedia}
+\newcommand{\clip}[2]{\movie[label=#1]{#2}{#1}}
+\begin{document}
+\begin{frame}{First}
+\clip{sims/a/zt.mp4}{\includegraphics[width=.5\linewidth]{wave.png}}
+\end{frame}
+\begin{frame}{Second}
+\clip{sims/b/zt.mp4}{\includegraphics[width=.5\linewidth]{wave.png}}
+\end{frame}
+\end{document}
+"""
+
+    def test_subfolders(self) -> None:
+        """Movies kept in per-simulation folders often share one basename."""
+        folder = self.pdf.parent
+        shutil.copy("wave.png", folder / "wave.png")
+        for sub, data in [("a", Path("wave.mp4").read_bytes()), ("b", b"")]:
+            (folder / "sims" / sub).mkdir(parents=True)
+            target = folder / "sims" / sub / "zt.mp4"
+            # Distinct bytes prove each slide embeds its own folder's movie.
+            if data:
+                target.write_bytes(data)
+            else:
+                subprocess.run(
+                    [
+                        "/usr/bin/avconvert",
+                        "--source",
+                        "wave.mp4",
+                        "--preset",
+                        "Preset640x480",
+                        "--output",
+                        target,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=60,
+                )
+        self.compile(self.SUBFOLDERS)
+        self.export()
+        html = self.out.read_text()
+        for sub in "ab":
+            movie = (folder / "sims" / sub / "zt.mp4").read_bytes()
+            self.assertEqual(html.count(base64.b64encode(movie).decode()), 1)
+        self.assertIn('aria-label="sims/b/zt.mp4"', html)
+
+    def test_symlinked_folder(self) -> None:
+        """A label path must not escape the talk folder through a linked directory."""
+        folder = self.pdf.parent
+        shutil.copy("wave.png", folder / "wave.png")
+        outside = tempfile.TemporaryDirectory(dir=BUILD)
+        self.addCleanup(outside.cleanup)
+        for sub in "ab":
+            (Path(outside.name) / sub).mkdir()
+            shutil.copy("wave.mp4", Path(outside.name) / sub / "zt.mp4")
+        (folder / "sims").symlink_to(outside.name)
+        self.compile(self.SUBFOLDERS)
+        self.export("Expected a local MP4 at sims/a/zt.mp4")
+        self.assertFalse(self.out.exists())
+
     def test_missing(self) -> None:
         """An incomplete download must not silently produce a blank video."""
         self.export("Expected a local MP4")

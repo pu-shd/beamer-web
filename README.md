@@ -25,7 +25,9 @@ Use **pdfLaTeX**. Beamer supplies the `multimedia` package. Put this in the prea
 
 Keep Beamer’s navigation symbols enabled for clickable controls. If you previously added `\setbeamertemplate{navigation symbols}{}` to hide them, remove that line and recompile. Run pdfLaTeX twice or until internal references resolve. Re-export older decks with the new shortcut.
 
-Use a still image that matches the movie’s shape. The still determines the position and size of the player. A screenshot of a representative frame works well. Use a single line for the filename with letters, numbers, hyphens, underscores or periods, starting with a letter or number. Avoid spaces and subfolders.
+Use a still image that matches the movie’s shape. The still determines the position and size of the player. A screenshot of a representative frame works well.
+
+The label is the movie’s path relative to the PDF. Keep the movie beside the PDF or in a subfolder below it, such as `sims/run1/zt.mp4`. Separate folders with `/`. Each file or folder name may use letters, numbers, hyphens, underscores and periods, and must start with a letter or number. Spaces, `..`, absolute paths and symbolic links are rejected. Movies with the same name in different folders stay separate.
 
 ```tex
 \begin{frame}{How does a wave travel?}
@@ -136,7 +138,7 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 ## Practical limits
 
 - Use ordinary, unrotated slides. For accessibility, keep an accessible handout and use captioned clips.
-- The HTML contains all slide images and one copy per distinct movie filename. Base64 adds roughly one third to binary size. Large talks need more memory during export and playback. Prefer short clips. Download attachments before opening them because email previews can disable scripts.
+- The HTML contains all slide images and one copy per distinct movie path. Base64 adds roughly one third to binary size. Large talks need more memory during export and playback. Prefer short clips. Download attachments before opening them because email previews can disable scripts.
 
 ## Development and release
 

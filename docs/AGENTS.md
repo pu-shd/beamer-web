@@ -10,7 +10,7 @@ Beamer Web turns a pdfLaTeX Beamer talk and its local movies into an offline bro
 - `tests/` covers packaging, player behavior and local WebKit playback.
 
 ## Key Invariants
-- A PDF annotation identifies only a simple MP4 basename. Never evaluate PDF text, follow paths from annotations or invoke a shell with them.
+- A PDF movie label identifies only an MP4 path relative to the PDF. Every component must start with a letter or digit, and every folder on the way must be a real directory, never a symbolic link. Never evaluate PDF text, follow a movie's own file specification or invoke a shell with annotation data.
 - Resolve links before stripping annotations from the in-memory PDF pages. Only local page jumps and supported named actions become HTML controls. Keep the PNG fallback for unsupported browsers and video poster crops.
 - Beamer navigation marks can have multiple link targets per symbol. Match complete symbol groups by PDF geometry, never by theme name or fixed screen position. Keep nonstandard link rectangles intact.
 - Keep slides and media self-contained. The player must work without a server or network.

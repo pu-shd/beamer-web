@@ -44,13 +44,29 @@ test("crop origin and vertical coordinate conversion keep the movie over its pos
 test("untrusted annotations cannot choose arbitrary files or inject markup", () => {
   for (const path of [
     "../clip.mp4",
+    "a/../clip.mp4",
+    "a/./clip.mp4",
     "/a.mp4",
-    "a/clip.mp4",
+    "a//clip.mp4",
+    "a/.hidden/clip.mp4",
+    "a\\clip.mp4",
+    "a/clip.mp4/",
+    "~/clip.mp4",
     "a.mov",
     'x".mp4',
     ".hidden.mp4",
   ])
     assert.throws(() => context.layout(page(path), 1, null, []), /filename/);
+});
+test("authors can keep movies in subfolders, and equal basenames stay distinct", () => {
+  // Decks often store every animation as zt.mp4 in its own folder. Keying
+  // clips by basename would play the wrong movie on the second slide.
+  const clips = [{ name: "Sims/a/zt.mp4" }, { name: "Sims/b/zt.mp4" }];
+  const first = context.layout(page("Sims/a/zt.mp4"), 1, null, clips);
+  const second = context.layout(page("Sims/b/zt.mp4"), 2, null, clips);
+  assert.equal(first.movies[0].id, 0);
+  assert.equal(second.movies[0].id, 1);
+  assert.equal(clips.length, 2);
 });
 test("malformed annotations cannot spill into a neighboring slide", () => {
   assert.throws(
