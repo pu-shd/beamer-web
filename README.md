@@ -2,7 +2,7 @@
 
 Place a movie in LaTeX. Compile the talk as usual. Run one Mac shortcut to get **one offline HTML file** with inline video, play, pause, volume and scrubbing. Animations made with the [`animate`](#animations-from-the-animate-package) package play too. Present it in Safari. Keep the PDF as a handout with still images.
 
-[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.4.0/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.4.0/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.4.0/example.zip)
+[Download the signed Mac shortcut](https://github.com/pu-shd/beamer-web/releases/download/v0.4.1/Beamer.to.HTML.shortcut) · [Try the offline demo](https://github.com/pu-shd/beamer-web/releases/download/v0.4.1/example.slides.html) · [Download the example project](https://github.com/pu-shd/beamer-web/releases/download/v0.4.1/example.zip)
 
 Open the downloaded HTML in a browser. Choose **Full screen** in the top right, click the wave to play, press **K** to pause and press **→** to advance. No installation is needed to view it. The eight-second example contains two quiet tones. Try the navigation symbols in the bottom right and the magnifying glass to find “dot”.
 
