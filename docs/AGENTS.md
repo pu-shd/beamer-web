@@ -16,6 +16,7 @@ Beamer Web turns a pdfLaTeX Beamer talk and its local movies into an offline bro
 - animate frames are found only through animate's `anmN` controller and its `N.i` frame widgets. Read its page-open JavaScript as text and match literal numbers only. Never execute PDF JavaScript.
 - Encoded animations are temporary files. Remove them after embedding or on failure. Deduplicate repeated overlays by a digest of rendered pixels, because H.264 output differs between identical runs.
 - JXA memory rules from a real 2,250-frame deck: keep the Objective-C object alive while C code uses its bytes, release every CF or CV object returned by a Create function, and draw hidden PDF widgets without toggling `shouldDisplay`. Test long animations with `test_long_animation`.
+- Never reveal a slide before its PNG and vector image decode. The player prepares neighbors of the shown slide and holds the previous slide for at most 300 ms on a jump. Revealing early made text flash on first view.
 - Keep slides and media self-contained. The player must work without a server or network.
 - Validate before replacing an export. Preserve unrelated files. Never sign a shortcut containing user material.
 
