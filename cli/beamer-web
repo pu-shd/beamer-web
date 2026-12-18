@@ -1,0 +1,125 @@
+#!/bin/zsh
+# Beamer Web command line. Converts a compiled Beamer PDF with the same
+# converter as the Mac shortcut, and updates or removes copies installed by
+# install.sh. Homebrew manages its own copies.
+set -euo pipefail
+
+VERSION="@VERSION@"
+RELEASES="${BEAMER_WEB_RELEASES:-https://github.com/pu-shd/beamer-web/releases}"
+
+self="${0:A}"       # real path, after following the ~/.local/bin link
+root="${self:h:h}"  # holds bin/ and libexec/
+home="${root:h:h}"  # install.sh home, which holds versions/ and receipt
+
+die() {
+  print -u2 -- "beamer-web: $*"
+  exit 1
+}
+
+usage() {
+  cat <<EOF
+Usage:
+  beamer-web [--open] TALK.pdf     Export TALK.slides.html beside the PDF
+  beamer-web update [--version X] [--dry-run]
+                                   Install the latest or a given release
+  beamer-web uninstall [--dry-run] Remove this command and its files
+  beamer-web --version | --help
+
+Compile the talk with pdfLaTeX at least twice before exporting.
+update and uninstall apply to copies installed with install.sh.
+EOF
+}
+
+# Homebrew keeps formulae under a Cellar. install.sh writes a receipt.
+manager() {
+  if [[ $self == */Cellar/beamer-web/* ]]; then
+    print homebrew
+  elif [[ -f $home/receipt ]]; then
+    print installer
+  else
+    print none
+  fi
+}
+
+require_installer() {
+  case "$(manager)" in
+    homebrew)
+      local brew=uninstall
+      [[ $1 == update ]] && brew=upgrade
+      die "installed with Homebrew. Run: brew $brew beamer-web" ;;
+    none) die "$1 works only for copies installed with install.sh" ;;
+  esac
+}
+
+receipt_bin() {
+  local line
+  while IFS= read -r line; do
+    [[ $line == bin=* ]] && { print -r -- "${line#bin=}"; return }
+  done <"$home/receipt"
+  die "the install receipt does not name a bin folder"
+}
+
+convert() {
+  local open=0 pdf=""
+  while (( $# )); do
+    case "$1" in
+      --open) open=1 ;;
+      --) shift; pdf="${1:-}"; break ;;
+      -*) die "unknown option $1. See beamer-web --help" ;;
+      *) [[ -z $pdf ]] || die "export one PDF at a time"; pdf="$1" ;;
+    esac
+    shift
+  done
+  [[ -n $pdf ]] || { usage >&2; exit 2 }
+  [[ $(uname -s) == Darwin ]] || die "exporting needs macOS"
+  [[ -f $pdf ]] || die "no such PDF: $pdf"
+  [[ -f $root/libexec/beamer-web.js ]] || die "converter missing from $root"
+  local out
+  # The path is passed as an argument, never interpreted by a shell.
+  out="$(/usr/bin/osascript -l JavaScript "$root/libexec/beamer-web.js" "${pdf:A}")"
+  print -r -- "$out"
+  (( open )) && /usr/bin/open -- "$out"
+  return 0
+}
+
+update() {
+  require_installer update
+  local version=latest dry=()
+  while (( $# )); do
+    case "$1" in
+      --version) (( $# > 1 )) || die "--version needs a value"; version="$2"; shift ;;
+      --dry-run) dry=(--dry-run) ;;
+      *) die "unknown option $1. See beamer-web --help" ;;
+    esac
+    shift
+  done
+  local url="$RELEASES/latest/download/install.sh"
+  [[ $version == latest ]] || url="$RELEASES/download/v$version/install.sh"
+  # Script-level, because the EXIT trap runs after this function returns.
+  tmp="$(mktemp -d)"
+  trap 'rm -rf -- "${tmp:-}"' EXIT
+  curl -fsSL -o "$tmp/install.sh" -- "$url" || die "could not download $url"
+  zsh "$tmp/install.sh" --version "$version" --home "$home" --bin "$(receipt_bin)" "${dry[@]}"
+}
+
+uninstall() {
+  require_installer uninstall
+  local dry=()
+  while (( $# )); do
+    case "$1" in
+      --dry-run) dry=(--dry-run) ;;
+      *) die "unknown option $1. See beamer-web --help" ;;
+    esac
+    shift
+  done
+  # Run the installer that shipped with this version, so removal works offline.
+  zsh "$root/install.sh" --uninstall --home "$home" --bin "$(receipt_bin)" "${dry[@]}"
+}
+
+case "${1:-}" in
+  --version | -V) print -r -- "beamer-web $VERSION" ;;
+  --help | -h | "") usage ;;
+  update) shift; update "$@" ;;
+  uninstall) shift; uninstall "$@" ;;
+  *) convert "$@" ;;
+esac
