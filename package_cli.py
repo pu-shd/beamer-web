@@ -67,7 +67,6 @@ def formula(version: str, sha256: str) -> str:
   desc "Turn a Beamer PDF and its movies into one offline HTML presentation"
   homepage "{REPO}"
   url "{REPO}/releases/download/v{version}/beamer-web.tar.gz"
-  version "{version}"
   sha256 "{sha256}"
 
   depends_on :macos

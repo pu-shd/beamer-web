@@ -214,6 +214,8 @@ class PackageTests(unittest.TestCase):
         text = formula("0.4.1", "a" * 64)
         self.assertIn("releases/download/v0.4.1/beamer-web.tar.gz", text)
         self.assertIn('sha256 "' + "a" * 64 + '"', text)
+        # brew audit --strict rejects a version that the URL already gives.
+        self.assertNotIn('version "', text)
 
 
 if __name__ == "__main__":
