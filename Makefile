@@ -1,18 +1,24 @@
-.PHONY: check setup shortcut example check-mac check-tex sign
+.PHONY: check setup shortcut cli example check-mac check-tex sign
 
 setup:
 	uv sync --locked --python 3.14
 	npm ci --ignore-scripts --no-fund --no-audit
 
 check:
-	.venv/bin/ruff check package_shortcut.py tests
-	.venv/bin/ruff format --check package_shortcut.py tests
-	.venv/bin/mypy package_shortcut.py tests
+	.venv/bin/ruff check package_shortcut.py package_cli.py tests
+	.venv/bin/ruff format --check package_shortcut.py package_cli.py tests
+	.venv/bin/mypy package_shortcut.py package_cli.py tests
+	zsh -n install.sh cli/beamer-web
 	.venv/bin/python -m unittest discover -s tests -v
 	npm run check
 
 shortcut:
 	python3 package_shortcut.py
+
+# Release files for the command line in build/cli: tarball, checksum,
+# installer and the Homebrew formula for pu-shd/homebrew-beamer-web.
+cli:
+	python3 package_cli.py
 
 example:
 	mkdir -p build

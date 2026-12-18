@@ -6,6 +6,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -435,6 +436,34 @@ Done.
         peak = int(match[1])
         self.assertLess(peak, 1_000_000_000)
         self.assertIn("Animation on page 4", self.out.read_text())
+
+    def test_cli(self) -> None:
+        """The installed command exports with the shortcut's converter."""
+        sys.path.insert(0, str(Path.cwd()))
+        from package_cli import build
+
+        root = self.pdf.parent
+        releases = root / "releases"
+        build("0.0.1", releases / "latest" / "download")
+        env = {
+            "HOME": str(root),
+            "PATH": "/usr/bin:/bin",
+            "BEAMER_WEB_RELEASES": releases.as_uri(),
+        }
+        subprocess.run(["zsh", "install.sh"], env=env, check=True, capture_output=True)
+        shutil.copy("wave.mp4", self.clip)
+        result = subprocess.run(
+            [root / ".local" / "bin" / "beamer-web", self.pdf.name],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(result.stdout.strip()), self.out.resolve())
+        self.assertIn("<!-- Beamer Web v1 -->", self.out.read_text())
 
     def test_missing(self) -> None:
         """An incomplete download must not silently produce a blank video."""

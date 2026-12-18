@@ -98,13 +98,36 @@ Choose **H.264/AVC in MP4** with optional **AAC** audio. For best portability, u
 /usr/bin/avconvert --source original.mov --preset Preset1280x720 --output wave.mp4
 ```
 
-### Terminal option
+### Command line
 
-Save [beamer-web.js](https://raw.githubusercontent.com/pu-shd/beamer-web/v0.4.0/beamer-web.js) and run the following from its folder. The shortcut contains this same code.
+The `beamer-web` command runs the same converter as the shortcut. It needs no Shortcuts setting, so it also suits Macs where scripts in Shortcuts are blocked. Install it with [Homebrew](https://brew.sh):
 
 ```sh
-/usr/bin/osascript -l JavaScript beamer-web.js "/path/to/talk.pdf"
+brew install pu-shd/beamer-web/beamer-web
 ```
+
+Without Homebrew, run this one line. It installs for your user only, with no administrator password, into `~/.local/share/beamer-web` with the command in `~/.local/bin`. It verifies the download's checksum first.
+
+```sh
+curl -fsSL https://github.com/pu-shd/beamer-web/releases/latest/download/install.sh | zsh
+```
+
+Then export a talk, optionally opening the result in your browser:
+
+```sh
+beamer-web talk.pdf
+beamer-web --open talk.pdf
+```
+
+| Task | Homebrew | One-line install |
+| --- | --- | --- |
+| Update to the latest release | `brew upgrade beamer-web` | `beamer-web update` |
+| Install a specific release | Not offered | `beamer-web update --version 0.4.1` |
+| Remove | `brew uninstall beamer-web` | `beamer-web uninstall` |
+| Preview changes | Not offered | Add `--dry-run` |
+| Show the version | `beamer-web --version` | `beamer-web --version` |
+
+Running the one-line installer again is safe. It replaces the installed version and keeps one copy. It never overwrites a `beamer-web` command it did not install. If you used both methods, remove one so your PATH finds a single copy.
 
 ## What carries over from Beamer?
 
@@ -165,8 +188,8 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 25 portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 37 portable tests. The installer tests need zsh. CI runs those checks on Linux.
 
-On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 with the animate package and Xcode with Swift 6.4, run `make check-mac`. It first checks that `pdflatex` and `animate.sty` are available and says how to fix them. It then adds twelve file conversion tests and one WebKit test. The conversion tests take about a minute. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
+On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 with the animate package and Xcode with Swift 6.4, run `make check-mac`. It first checks that `pdflatex` and `animate.sty` are available and says how to fix them. It then adds thirteen file conversion tests and one WebKit test. The conversion tests take about a minute. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 
-`make shortcut` creates an unsigned file for inspection. For a release, `make sign` sends the generated shortcut code to [Apple for validation](https://support.apple.com/guide/shortcuts-mac/apd455c82f02/mac) and writes the signed shortcut in `build/`. Signing never includes the sample talk or user files. Publish the signed file, sample HTML and an example zip containing only the TeX source, PDF, poster and MP4.
+`make shortcut` creates an unsigned file for inspection. For a release, `make sign` sends the generated shortcut code to [Apple for validation](https://support.apple.com/guide/shortcuts-mac/apd455c82f02/mac) and writes the signed shortcut in `build/`. Signing never includes the sample talk or user files. Publish the signed file, sample HTML and an example zip containing only the TeX source, PDF, poster and MP4. Run `make cli` to write the command-line release files to `build/cli`. Publish `beamer-web.tar.gz`, `beamer-web.tar.gz.sha256` and `install.sh` with the release. Then copy `build/cli/beamer-web.rb` to `Formula/beamer-web.rb` in [pu-shd/homebrew-beamer-web](https://github.com/pu-shd/homebrew-beamer-web) and run `brew install --build-from-source pu-shd/beamer-web/beamer-web` and `brew test beamer-web`. The tarball is reproducible, so its checksum can be rebuilt from the tagged source.
