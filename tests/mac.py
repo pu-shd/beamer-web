@@ -4,9 +4,11 @@ import base64
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 BUILD = Path("build").resolve()
@@ -19,6 +21,33 @@ def setUpModule() -> None:
     source = BUILD / "action.applescript"
     source.write_text(script)
     subprocess.run(["osacompile", "-o", ACTION, source], check=True)
+
+
+def frame_png(i: int, width: int = 960, height: int = 540) -> bytes:
+    """A distinct RGBA PNG with a bar at a position that depends on i.
+
+    Simulation output is usually RGBA, which pdfTeX embeds with a soft mask.
+    """
+    bar = i * 7 % width
+    row = b"".join(
+        bytes((255, 40, 40, 255))
+        if abs(x - bar) < 24
+        else bytes((x * 255 // width, 120, 200, 255))
+        for x in range(width)
+    )
+    raw = b"".join(b"\0" + row for _ in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
 
 
 class ExportTests(unittest.TestCase):
@@ -219,22 +248,27 @@ The dot moves vertically.
             self.assertIn("data:image/png;base64,", page)
 
     def compile(self, source: str) -> None:
-        """Typeset source beside the test PDF and replace the PDF with the result."""
+        """Typeset source beside the test PDF and replace the PDF with the result.
+
+        Two passes resolve page counts. animate otherwise leaves LaTeX's
+        temporary extra page at the end of the deck.
+        """
         folder = self.pdf.parent
         (folder / "deck.tex").write_text(source)
-        subprocess.run(
-            [
-                "pdflatex",
-                "-no-shell-escape",
-                "-interaction=batchmode",
-                "-halt-on-error",
-                "deck.tex",
-            ],
-            cwd=folder,
-            check=True,
-            timeout=60,
-            capture_output=True,
-        )
+        for _ in range(2):
+            subprocess.run(
+                [
+                    "pdflatex",
+                    "-no-shell-escape",
+                    "-interaction=batchmode",
+                    "-halt-on-error",
+                    "deck.tex",
+                ],
+                cwd=folder,
+                check=True,
+                timeout=60,
+                capture_output=True,
+            )
         (folder / "deck.pdf").replace(self.pdf)
 
     SUBFOLDERS = r"""\documentclass{beamer}
@@ -296,6 +330,111 @@ The dot moves vertically.
         self.compile(self.SUBFOLDERS)
         self.export("Expected a local MP4 at sims/a/zt.mp4")
         self.assertFalse(self.out.exists())
+
+    def test_animate(self) -> None:
+        """animate's frames, rate and options become one embedded, decodable clip."""
+        folder = self.pdf.parent
+        for i in range(1, 4):
+            subprocess.run(
+                ["sips", "-r", str(30 * i), "wave.png", "--out", folder / f"f{i}.png"],
+                check=True,
+                capture_output=True,
+            )
+        # The pause repeats the animation on two pages, which must share a clip.
+        self.compile(r"""\documentclass{beamer}
+\usepackage{animate}
+\begin{document}
+\begin{frame}{Rotation}
+\animategraphics[controls,loop,autoplay,width=6cm]{4}{f}{1}{3}
+\pause
+Done.
+\end{frame}
+\end{document}
+""")
+        temporary = set(Path(tempfile.gettempdir()).glob("beamer-web-*"))
+        self.export()
+        html = self.out.read_text()
+        pages = re.findall(r"<section .*?</section>", html, re.DOTALL)
+        self.assertEqual(len(pages), 2)
+        for n, page in enumerate(pages, 1):
+            self.assertIn('muted loop data-autoplay poster="data:image/png', page)
+            self.assertIn(f'aria-label="Animation on page {n}"', page)
+        clips = re.findall(r'id="clip\d+">([^<]*)</script>', html)
+        self.assertEqual(len(clips), 1)
+        clip = folder / "clip.mp4"
+        clip.write_bytes(base64.b64decode(clips[0]))
+        probe = subprocess.run(
+            [
+                "osascript",
+                "-l",
+                "JavaScript",
+                "-e",
+                (
+                    'ObjC.import("AVFoundation");ObjC.import("CoreMedia");'
+                    "function run(a){const x=$.NSClassFromString('AVURLAsset')"
+                    ".alloc.initWithURLOptions($.NSURL.fileURLWithPath(a[0]),$({}));"
+                    "return [$.CMTimeGetSeconds(x.duration),"
+                    "x.tracksWithMediaType('vide').count].join(' ')}"
+                ),
+                clip,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        # Three frames at four frames per second, in a single video track.
+        self.assertEqual(probe.stdout.split(), ["0.75", "1"])
+        self.assertNotIn("anm0", html)
+        # Encoded animations are temporary files and must not outlive the export.
+        self.assertEqual(
+            set(Path(tempfile.gettempdir()).glob("beamer-web-*")), temporary
+        )
+
+    def test_long_animation(self) -> None:
+        """A real 2,250-frame deck crashed after a few hundred frames.
+
+        Garbage collection freed the SHA-256 state while the digest still wrote
+        to it. Bound memory as well: per-frame leaks scale with frame count.
+        Toggling shouldDisplay leaked 4 GB on that deck but not on this one.
+        """
+        folder = self.pdf.parent
+        # The leak grew with distinct frame images, so every frame must differ.
+        for i in range(1, 601):
+            (folder / f"f{i}.png").write_bytes(frame_png(i))
+        # The real deck leaked per animation, so spread frames over four slides.
+        frames = "".join(
+            rf"""\begin{{frame}}{{Part {k}}}
+\animategraphics[controls,width=\linewidth,height=.7\textheight]{{25}}{{f}}{{{150 * k + 1}}}{{{150 * k + 150}}}
+\end{{frame}}
+"""
+            for k in range(4)
+        )
+        self.compile(
+            "\\documentclass{beamer}\n\\usepackage{animate}\n\\begin{document}\n"
+            + frames
+            + "\\end{document}\n"
+        )
+        result = subprocess.run(
+            [
+                "/usr/bin/time",
+                "-l",
+                "/usr/bin/osascript",
+                "-l",
+                "JavaScript",
+                "beamer-web.js",
+                self.pdf,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        match = re.search(r"(\d+)\s+maximum resident", result.stderr)
+        assert match, result.stderr[-500:]
+        peak = int(match[1])
+        self.assertLess(peak, 1_000_000_000)
+        self.assertIn("Animation on page 4", self.out.read_text())
 
     def test_missing(self) -> None:
         """An incomplete download must not silently produce a blank video."""

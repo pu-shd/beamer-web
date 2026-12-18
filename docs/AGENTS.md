@@ -13,6 +13,9 @@ Beamer Web turns a pdfLaTeX Beamer talk and its local movies into an offline bro
 - A PDF movie label identifies only an MP4 path relative to the PDF. Every component must start with a letter or digit, and every folder on the way must be a real directory, never a symbolic link. Never evaluate PDF text, follow a movie's own file specification or invoke a shell with annotation data.
 - Resolve links before stripping annotations from the in-memory PDF pages. Only local page jumps and supported named actions become HTML controls. Keep the PNG fallback for unsupported browsers and video poster crops.
 - Beamer navigation marks can have multiple link targets per symbol. Match complete symbol groups by PDF geometry, never by theme name or fixed screen position. Keep nonstandard link rectangles intact.
+- animate frames are found only through animate's `anmN` controller and its `N.i` frame widgets. Read its page-open JavaScript as text and match literal numbers only. Never execute PDF JavaScript.
+- Encoded animations are temporary files. Remove them after embedding or on failure. Deduplicate repeated overlays by a digest of rendered pixels, because H.264 output differs between identical runs.
+- JXA memory rules from a real 2,250-frame deck: keep the Objective-C object alive while C code uses its bytes, release every CF or CV object returned by a Create function, and draw hidden PDF widgets without toggling `shouldDisplay`. Test long animations with `test_long_animation`.
 - Keep slides and media self-contained. The player must work without a server or network.
 - Validate before replacing an export. Preserve unrelated files. Never sign a shortcut containing user material.
 

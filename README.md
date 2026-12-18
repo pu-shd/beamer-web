@@ -47,6 +47,12 @@ This example reserves space throughout the frame and shows the player on step tw
 \end{overlayarea}
 ```
 
+### Animations from the animate package
+
+Frame-by-frame animations made with [`animate`](https://ctan.org/pkg/animate) also play. Keep `\usepackage{animate}` and your `\animategraphics` or `animateinline` code as is, and compile with pdfLaTeX at least twice. The exporter draws each frame from the PDF, encodes the frames as an H.264 movie and places it over the animation. The frame rate, frame-specific rates from `\newframe[rate]`, `loop` and `autoplay` carry over. Animations start muted. animate’s own control buttons are replaced by the browser’s controls. When overlays repeat an animation, the HTML contains it once.
+
+Export takes longer for long animations because every frame is rendered and encoded. Other animate options, such as `palindrome`, `step` or timeline files, play as a simple forward sequence. Check them in the browser.
+
 ### Compiling locally or online
 
 - **[MacTeX](https://tug.org/mactex/)** users can put the TeX source, poster and movie together, then compile normally with pdfLaTeX.
@@ -125,7 +131,7 @@ Custom symbols with different link geometry keep their PDF link rectangles. They
 
 Search uses text extracted from the PDF. Formulas, scanned pages and unusual font encodings may have little searchable text. Controls vary by theme. The converter creates a button only for a supported link in the source PDF. It ignores external URLs, file launch actions, PDF scripts and unsupported actions. Keep the original PDF for readers who need external links.
 
-**Overlays advance in PDF order.** If a frame with `\pause` or `\only` generates three pages, they appear as three successive steps. A handout PDF that collapses overlays cannot recover those steps. Browser controls handle video playback. PDF transitions, autoplay, loop settings and presenter notes do not transfer.
+**Overlays advance in PDF order.** If a frame with `\pause` or `\only` generates three pages, they appear as three successive steps. A handout PDF that collapses overlays cannot recover those steps. Browser controls handle video playback. PDF transitions, `\movie` autoplay and loop settings, and presenter notes do not transfer.
 
 ## Why use HTML for video when modern PDFs can embed it?
 
@@ -135,6 +141,13 @@ Playback still depends on the PDF viewer. [The package manual, section 7](https:
 
 Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](https://github.com/josephwright/beamer/blob/main/base/multimedia/multimedia.sty) during export. The label names a local MP4. The resulting HTML includes the movie bytes and plays them with the browser’s native video element. The original PDF remains a still-image handout. [Apple recommends H.264 MP4 for web video](https://developer.apple.com/documentation/webkit/delivering-video-content-for-safari).
 
+### When a movie or animation is missing
+
+- Content after the first `\end{document}` is not typeset. A slide placed there never reaches the PDF, so it cannot appear in the HTML.
+- A `\clip` inside a comment leaves only the space reserved for it. Search the source for `% \clip` or `% include` before exporting.
+- Compile at least twice. animate and Beamer’s navigation need the second pass. An extra page that says “Temporary page!” means another pass is needed.
+- Long animations make export slower and the HTML larger. A test deck with nine animations and 2,250 frames exported in about 25 seconds on an Apple silicon Mac and produced a 69 MB file.
+
 ## Practical limits
 
 - Use ordinary, unrotated slides. For accessibility, keep an accessible handout and use captioned clips.
@@ -142,8 +155,8 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and fourteen portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 21 portable tests. CI runs those checks on Linux.
 
-On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 and Xcode with Swift 6.4, run `make check-mac`. It adds eight file conversion tests and one WebKit test. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
+On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 with the animate package and Xcode with Swift 6.4, run `make check-mac`. It adds twelve file conversion tests and one WebKit test. The conversion tests take about a minute. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 
 `make shortcut` creates an unsigned file for inspection. For a release, `make sign` sends the generated shortcut code to [Apple for validation](https://support.apple.com/guide/shortcuts-mac/apd455c82f02/mac) and writes the signed shortcut in `build/`. Signing never includes the sample talk or user files. Publish the signed file, sample HTML and an example zip containing only the TeX source, PDF, poster and MP4.
