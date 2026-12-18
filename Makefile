@@ -1,4 +1,4 @@
-.PHONY: check setup shortcut example check-mac sign
+.PHONY: check setup shortcut example check-mac check-tex sign
 
 setup:
 	uv sync --locked --python 3.14
@@ -21,7 +21,13 @@ example:
 	cp build/example.pdf example.pdf
 	/usr/bin/osascript -l JavaScript beamer-web.js example.pdf
 
-check-mac: check shortcut example
+# Fail early with a fix instead of midway through the conversion tests.
+check-tex:
+	@command -v pdflatex >/dev/null || { echo "pdflatex not found. Install MacTeX 2026 or add /Library/TeX/texbin to PATH." >&2; exit 1; }
+	@kpsewhich animate.sty >/dev/null || { echo "The animate package is missing. Run: sudo tlmgr install animate" >&2; exit 1; }
+
+example: check-tex
+check-mac: check-tex check shortcut example
 	python3 tests/mac.py
 	xcrun swift-format lint --strict tests/WebKitCheck.swift
 	xcrun swiftc -swift-version 6 tests/WebKitCheck.swift -o build/check

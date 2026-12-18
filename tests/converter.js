@@ -44,13 +44,29 @@ test("crop origin and vertical coordinate conversion keep the movie over its pos
 test("untrusted annotations cannot choose arbitrary files or inject markup", () => {
   for (const path of [
     "../clip.mp4",
+    "a/../clip.mp4",
+    "a/./clip.mp4",
     "/a.mp4",
-    "a/clip.mp4",
+    "a//clip.mp4",
+    "a/.hidden/clip.mp4",
+    "a\\clip.mp4",
+    "a/clip.mp4/",
+    "~/clip.mp4",
     "a.mov",
     'x".mp4',
     ".hidden.mp4",
   ])
     assert.throws(() => context.layout(page(path), 1, null, []), /filename/);
+});
+test("authors can keep movies in subfolders, and equal basenames stay distinct", () => {
+  // Decks often store every animation as zt.mp4 in its own folder. Keying
+  // clips by basename would play the wrong movie on the second slide.
+  const clips = [{ name: "Sims/a/zt.mp4" }, { name: "Sims/b/zt.mp4" }];
+  const first = context.layout(page("Sims/a/zt.mp4"), 1, null, clips);
+  const second = context.layout(page("Sims/b/zt.mp4"), 2, null, clips);
+  assert.equal(first.movies[0].id, 0);
+  assert.equal(second.movies[0].id, 1);
+  assert.equal(clips.length, 2);
 });
 test("malformed annotations cannot spill into a neighboring slide", () => {
   assert.throws(
@@ -271,4 +287,113 @@ test("ordinary theme links retain their original geometry", () => {
   const row = symbolRow([12, 15, 10]);
   assert.equal(row[0].center, undefined);
   assert.ok(Math.abs(row[0].width * 200 - (14 * 72) / 72.27) < 0.001);
+});
+
+// animate.sty draws frame i of animation N as a hidden button "N.i" and keeps
+// playback settings in JavaScript on a controller "anmN". The exporter reads
+// that script as data only.
+function widget(name, left = 0.1, contents) {
+  return { name, contents, left, top: 0.2, width: 0.5, height: 0.4 };
+}
+const controller = (id, left) =>
+  widget("anm" + id, left, "animation by animate, v. 2024/10/14");
+test("animate frames are grouped per animation in frame order", () => {
+  const found = context.findAnimations([
+    widget("pbs@ARFix@1"),
+    widget("0.1"),
+    widget("0.0"),
+    widget("0.2"),
+    widget("0.PlayRight", 0.3),
+    controller(0),
+    widget("1.0", 0.6),
+    controller(1, 0.6),
+  ]);
+  assert.equal(found.length, 2);
+  assert.equal(found[0].id, "0");
+  assert.deepEqual(
+    Array.from(found[0].frames, (f) => f.name),
+    ["0.0", "0.1", "0.2"],
+  );
+  assert.equal(found[1].frames.length, 1);
+  assert.equal(found[1].left, 0.6);
+});
+test("ordinary form fields are never mistaken for an animation", () => {
+  // A form may use numeric field names. Without animate's controller and
+  // signature, its buttons must stay ignored rather than become a video.
+  assert.equal(
+    context.findAnimations([widget("0.0"), widget("anm0", 0.1, "Submit")])
+      .length,
+    0,
+  );
+});
+test("an incomplete or displaced animation fails instead of exporting gaps", () => {
+  assert.throws(
+    () => context.findAnimations([widget("0.0"), widget("0.2"), controller(0)]),
+    /frames/,
+  );
+  assert.throws(
+    () => context.findAnimations([widget("0.0", 0.3), controller(0)]),
+    /frames/,
+  );
+  assert.throws(() => context.findAnimations([controller(0)]), /frames/);
+});
+
+// Excerpts of animate 2024/10/14 page-open scripts.
+const plain =
+  "var a0_fps,a0_spd;a0_fps=8;a0_spd=1;" +
+  "a0_gotoNext=function(){if(a0_seekFrame(a0_idx+1)<0){a0_stopLast();}};" +
+  "a0_playPauseFwd=function(){if(a0_playing){a0_pause();}else{a0_playFwd();}};" +
+  "a0_seekFrame(0);}";
+const looping =
+  "a1_fps=12;a1_spd=1;" +
+  "a1_gotoNext=function(){if(a1_seekFrame(a1_idx+1)<0){if(a1_playing){a1_seekFrame(0);a1_setFps(12);}else{a1_stopLast();}}};" +
+  "a1_seekFrame(0);}if(a1_playsRight){a1_playFwd();}else{a1_playBwd();}";
+test("animate's frame rate, looping and autoplay carry over", () => {
+  const still = context.animationTiming(plain, "0", 3);
+  assert.deepEqual(Array.from(still.durations), [0.125, 0.125, 0.125]);
+  assert.equal(still.loop, false);
+  assert.equal(still.autoplay, false);
+  const moving = context.animationTiming(looping, "1", 2);
+  assert.ok(Math.abs(moving.durations[0] - 1 / 12) < 1e-9);
+  assert.equal(moving.loop, true);
+  assert.equal(moving.autoplay, true);
+});
+test("frame-specific rates from newframe keep each frame's duration", () => {
+  const script = "a1_nFpsAt=new Array(2,4,4);a1_fps=2;";
+  assert.deepEqual(
+    Array.from(context.animationTiming(script, "1", 3).durations),
+    [0.5, 0.25, 0.25],
+  );
+});
+test("animation settings are read only for the matching animation", () => {
+  // Another animation's settings, a lookalike name or an expression must
+  // never supply the timing.
+  assert.throws(() => context.animationTiming("a1_fps=8;", "0", 2), /rate/);
+  assert.throws(() => context.animationTiming("xa0_fps=8;", "0", 2), /rate/);
+  assert.throws(
+    () => context.animationTiming("a0_fps=8*1000;", "0", 2),
+    /rate/,
+  );
+  for (const fps of ["0", "1000"])
+    assert.throws(
+      () => context.animationTiming("a0_fps=" + fps + ";", "0", 2),
+      /rate/,
+    );
+  assert.equal(
+    context.animationTiming("a10_fps=5;" + plain, "0", 1).durations[0],
+    0.125,
+  );
+});
+test("every movie problem in a deck is reported in one pass", () => {
+  // Authors export through a Finder shortcut. Stopping at the first bad
+  // label forced one full fix, compile and export cycle per movie.
+  const problems = [];
+  for (const [n, label] of [
+    [1, "../a.mp4"],
+    [2, "a b.mp4"],
+  ])
+    context.layout(page(label), n, null, [], undefined, problems);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /page 1/);
+  assert.match(problems[1], /page 2/);
 });

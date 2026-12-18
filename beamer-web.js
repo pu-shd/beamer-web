@@ -1,9 +1,12 @@
-// macOS JavaScript for Automation. Only Foundation, PDFKit and media APIs are used.
+// macOS JavaScript for Automation. Only Foundation, PDFKit, Core Graphics and
+// media APIs are used.
 // Run with /usr/bin/osascript -l JavaScript beamer-web.js talk.pdf
 ObjC.import("AppKit");
 ObjC.import("PDFKit");
 ObjC.import("AVFoundation");
 ObjC.import("CoreMedia");
+ObjC.import("CoreVideo");
+ObjC.import("CoreGraphics");
 
 const fm = $.NSFileManager.defaultManager;
 const str = ObjC.unwrap;
@@ -27,8 +30,33 @@ function regular(path) {
   );
 }
 
+// A movie label is a path relative to the PDF. Every component starts with a
+// letter or digit, so labels cannot express "..", hidden folders, absolute
+// paths or a home directory.
+const clipLabel =
+  /^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9][a-zA-Z0-9_.-]*\.mp4$/i;
+
+// Walk the label one component at a time without following symbolic links,
+// so a label reaches only files stored inside the talk's folder.
+function localClip(folder, name) {
+  const parts = name.split("/");
+  let url = folder;
+  parts.forEach((part, i) => {
+    url = url.URLByAppendingPathComponent(part);
+    const path = str(url.path);
+    const last = i === parts.length - 1;
+    if (
+      !fm.fileExistsAtPath(path) ||
+      str(fm.attributesOfItemAtPathError(path, null).fileType) !==
+        (last ? "NSFileTypeRegular" : "NSFileTypeDirectory")
+    )
+      fail("Expected a local MP4 at " + name + " relative to the PDF");
+  });
+  return str(url.path);
+}
+
 function checkClip(path, name) {
-  if (!regular(path)) fail("Expected a local MP4 beside the PDF: " + name);
+  if (!regular(path)) fail("Expected a local MP4 at " + name);
   const asset = $.NSClassFromString("AVURLAsset").alloc.initWithURLOptions(
     $.NSURL.fileURLWithPath(path),
     $({}),
@@ -51,6 +79,277 @@ function checkClip(path, name) {
     }
   }
   if (!video) fail("No video track in " + name);
+}
+
+// animate.sty draws frame i of animation N as a hidden push button named
+// "N.i" over one rectangle, with a controller button named "anmN".
+function findAnimations(widgets) {
+  const found = [];
+  for (const control of widgets) {
+    const match = /^anm(\d+)$/.exec(control.name || "");
+    if (!match || !/^animation by animate\b/.test(control.contents || ""))
+      continue;
+    const id = match[1];
+    const frames = [];
+    for (const w of widgets) {
+      const frame = /^(\d+)\.(\d+)$/.exec(w.name || "");
+      if (frame && frame[1] === id) frames[Number(frame[2])] = w;
+    }
+    for (let i = 0; i < Math.max(frames.length, 1); i++) {
+      const f = frames[i];
+      if (
+        !f ||
+        ["left", "top", "width", "height"].some(
+          (k) => Math.abs(f[k] - control[k]) > 1e-4,
+        )
+      )
+        fail("Cannot read the frames of animation " + id + ". Recompile it.");
+    }
+    if (frames.length > 20000) fail("Animation " + id + " has too many frames");
+    const { left, top, width, height } = control;
+    found.push({ id, frames, left, top, width, height });
+  }
+  return found;
+}
+
+// Read playback settings from animate's page-open script as plain data. Only
+// literal numbers and fixed statement shapes are recognized. Never run it.
+function animationTiming(script, id, count) {
+  const a = "a" + id + "_";
+  const start = "(?:^|[;{}\\s])";
+  const fps = new RegExp(start + a + "fps=(\\d+(?:\\.\\d+)?);").exec(script);
+  const perFrame = new RegExp(
+    start + a + "nFpsAt=new Array\\(([\\d.,]+)\\);",
+  ).exec(script);
+  let rates = Array(count).fill(fps ? Number(fps[1]) : NaN);
+  if (perFrame) {
+    const list = perFrame[1].split(",").map(Number);
+    if (list.length === count) rates = list;
+  }
+  if (!rates.every((r) => Number.isFinite(r) && r >= 0.01 && r <= 120))
+    fail("Cannot read the frame rate of animation " + id);
+  const loop = script.includes(
+    a +
+      "gotoNext=function(){if(" +
+      a +
+      "seekFrame(" +
+      a +
+      "idx+1)<0){if(" +
+      a +
+      "playing){" +
+      a +
+      "seekFrame(0);",
+  );
+  const autoplay = new RegExp(
+    "\\}if\\(" + a + "playsRight\\)\\{" + a + "playFwd\\(\\);?\\}",
+  ).test(script);
+  return { durations: rates.map((r) => 1 / r), loop, autoplay };
+}
+
+const cfString = (ref) => str(ObjC.castRefToObject(ref));
+
+// PDFKit hides widget actions, so read the controller's script through Core
+// Graphics. Accept only a JavaScript string or stream under /AA /PO or /PV.
+function animationScript(page, id) {
+  const annots = Ref();
+  const dict = $.CGPDFPageGetDictionary(page.pageRef);
+  if (!$.CGPDFDictionaryGetArray(dict, "Annots", annots)) return "";
+  for (let i = 0; i < $.CGPDFArrayGetCount(annots[0]); i++) {
+    const entry = Ref(),
+      title = Ref(),
+      actions = Ref();
+    if (
+      !$.CGPDFArrayGetDictionary(annots[0], i, entry) ||
+      !$.CGPDFDictionaryGetString(entry[0], "T", title) ||
+      cfString($.CGPDFStringCopyTextString(title[0])) !== "anm" + id ||
+      !$.CGPDFDictionaryGetDictionary(entry[0], "AA", actions)
+    )
+      continue;
+    for (const key of ["PO", "PV"]) {
+      const action = Ref(),
+        stream = Ref(),
+        text = Ref(),
+        format = Ref();
+      if (!$.CGPDFDictionaryGetDictionary(actions[0], key, action)) continue;
+      if ($.CGPDFDictionaryGetStream(action[0], "JS", stream)) {
+        const data = ObjC.castRefToObject(
+          $.CGPDFStreamCopyData(stream[0], format),
+        );
+        // Latin-1 decodes any bytes; only ASCII patterns are matched.
+        if (data && !data.isNil())
+          return str($.NSString.alloc.initWithDataEncoding(data, 5)) || "";
+      }
+      if ($.CGPDFDictionaryGetString(action[0], "JS", text))
+        return cfString($.CGPDFStringCopyTextString(text[0])) || "";
+    }
+  }
+  return "";
+}
+
+// A SHA-256 digest of rendered frames identifies an animation that Beamer
+// repeats on overlay pages. H.264 output differs between identical runs.
+function digest() {
+  if (!$.CC_SHA256_Init) {
+    ObjC.bindFunction("CC_SHA256_Init", ["int", ["void *"]]);
+    ObjC.bindFunction("CC_SHA256_Update", [
+      "int",
+      ["void *", "void *", "unsigned int"],
+    ]);
+    ObjC.bindFunction("CC_SHA256_Final", ["int", ["void *", "void *"]]);
+  }
+  // Hold the object, not only its bytes: a bare pointer outlives the
+  // NSMutableData once JavaScript collects it, and SHA-256 then writes
+  // into freed memory. A long animation reliably crashed this way.
+  const state = $.NSMutableData.dataWithLength(256);
+  $.CC_SHA256_Init(state.mutableBytes);
+  return {
+    add: (bytes, length) =>
+      $.CC_SHA256_Update(state.mutableBytes, bytes, length),
+    text(s) {
+      const data = utf8(s);
+      this.add(data.bytes, Number(data.length));
+    },
+    done() {
+      const out = $.NSMutableData.dataWithLength(32);
+      $.CC_SHA256_Final(out.mutableBytes, state.mutableBytes);
+      return str(out.base64EncodedStringWithOptions(0));
+    },
+  };
+}
+
+function waitFor(ready, what) {
+  const deadline = Date.now() + 60000;
+  while (!ready()) {
+    if (Date.now() > deadline) fail("Timed out while " + what);
+    $.NSRunLoop.currentRunLoop.runUntilDate(
+      $.NSDate.dateWithTimeIntervalSinceNow(0.01),
+    );
+  }
+}
+
+// Render each frame over the slide background at the slide's PNG scale and
+// encode the frames as H.264 in a private temporary MP4.
+function encodeAnimation(page, n, w, anim, timing) {
+  const pixels = (pt) =>
+    Math.min(4096, Math.max(2, 2 * Math.round((pt * 1920) / w / 2)));
+  const rect = anim.frames[0].annotation.bounds;
+  const W = pixels(rect.size.width),
+    H = pixels(rect.size.height);
+  const path =
+    str($.NSTemporaryDirectory()).replace(/\/?$/, "/") +
+    "beamer-web-" +
+    str($.NSUUID.UUID.UUIDString) +
+    ".mp4";
+  const failed = () => fail("Could not encode the animation on page " + n);
+  const writer = $.NSClassFromString(
+    "AVAssetWriter",
+  ).assetWriterWithURLFileTypeError(
+    $.NSURL.fileURLWithPath(path),
+    "public.mpeg-4",
+    null,
+  );
+  if (!writer || writer.isNil()) failed();
+  const input = $.NSClassFromString(
+    "AVAssetWriterInput",
+  ).assetWriterInputWithMediaTypeOutputSettings(
+    "vide",
+    $({
+      AVVideoCodecKey: "avc1",
+      AVVideoWidthKey: W,
+      AVVideoHeightKey: H,
+      AVVideoCompressionPropertiesKey: {
+        AverageBitRate: Math.min(20e6, Math.max(2e6, W * H * 4)),
+      },
+    }),
+  );
+  const adaptor = $.NSClassFromString(
+    "AVAssetWriterInputPixelBufferAdaptor",
+  ).assetWriterInputPixelBufferAdaptorWithAssetWriterInputSourcePixelBufferAttributes(
+    input,
+    $({ PixelFormatType: 0x42475241, Width: W, Height: H }), // 32BGRA
+  );
+  writer.addInput(input);
+  if (!writer.startWriting) failed();
+  writer.startSessionAtSourceTime($.CMTimeMake(0, 600));
+  const space = $.CGColorSpaceCreateWithName($.kCGColorSpaceSRGB);
+  const info = 2 | (2 << 12); // premultiplied first alpha, 32-bit little endian
+  /** @type {any} PNG data of the first frame */
+  let poster;
+  let time = 0;
+  const hash = digest();
+  hash.text(JSON.stringify([W, H, timing]));
+  page.displaysAnnotations = false;
+  try {
+    anim.frames.forEach(({ annotation }, i) => {
+      waitFor(() => input.readyForMoreMediaData, "encoding an animation");
+      // Create functions return owned objects. Release each frame's buffer and
+      // context, or a long animation holds every frame in memory.
+      const buffer = Ref();
+      if (
+        $.CVPixelBufferPoolCreatePixelBuffer(
+          null,
+          adaptor.pixelBufferPool,
+          buffer,
+        )
+      )
+        failed();
+      $.CVPixelBufferLockBaseAddress(buffer[0], 0);
+      const ctx = $.CGBitmapContextCreate(
+        $.CVPixelBufferGetBaseAddress(buffer[0]),
+        W,
+        H,
+        8,
+        $.CVPixelBufferGetBytesPerRow(buffer[0]),
+        space,
+        info,
+      );
+      try {
+        $.CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+        $.CGContextFillRect(ctx, $.CGRectMake(0, 0, W, H));
+        $.CGContextScaleCTM(ctx, W / rect.size.width, H / rect.size.height);
+        $.CGContextTranslateCTM(ctx, -rect.origin.x, -rect.origin.y);
+        page.drawWithBoxToContext(1, ctx);
+        // Draw hidden frames directly. Toggling shouldDisplay makes PDFKit
+        // keep per-widget state, about 2 MB a frame in a real 2,250-frame deck.
+        annotation.drawWithBoxInContext(1, ctx);
+        hash.add(
+          $.CVPixelBufferGetBaseAddress(buffer[0]),
+          H * Number($.CVPixelBufferGetBytesPerRow(buffer[0])),
+        );
+        if (i === 0) {
+          const image = $.CGBitmapContextCreateImage(ctx);
+          poster = $.NSBitmapImageRep.alloc
+            .initWithCGImage(image)
+            .representationUsingTypeProperties(4, $({}));
+          poster.retain;
+          $.CGImageRelease(image);
+        }
+      } finally {
+        $.CGContextRelease(ctx);
+        $.CVPixelBufferUnlockBaseAddress(buffer[0], 0);
+      }
+      const at = $.CMTimeMake(Math.round(time * 600), 600);
+      const appended = adaptor.appendPixelBufferWithPresentationTime(
+        buffer[0],
+        at,
+      );
+      $.CVPixelBufferRelease(buffer[0]);
+      if (!appended) failed();
+      time += timing.durations[i];
+    });
+    input.markAsFinished;
+    writer.endSessionAtSourceTime($.CMTimeMake(Math.round(time * 600), 600));
+    writer.finishWritingWithCompletionHandler(() => {});
+    waitFor(() => Number(writer.status) !== 1, "saving an animation");
+    if (Number(writer.status) !== 2) failed(); // AVAssetWriterStatusCompleted
+  } catch (error) {
+    writer.cancelWriting;
+    fm.removeItemAtPathError(path, null);
+    throw error;
+  } finally {
+    page.displaysAnnotations = true;
+  }
+  return { path, poster, key: hash.done() };
 }
 
 // Only native PDFKit operations with a known local meaning may create buttons.
@@ -161,7 +460,19 @@ function alignSymbols(links, w, h) {
   }
 }
 
-function layout(page, n, folder, clips, doc) {
+// With a problems list, record each movie or animation that cannot be used
+// and keep checking the deck, so authors can fix every problem in one pass.
+function layout(page, n, folder, clips, doc, problems) {
+  const check = (task) => {
+    try {
+      task();
+    } catch (error) {
+      if (!problems) throw error;
+      const text = String(error.message);
+      const message = / page \d/.test(text) ? text : text + " (page " + n + ")";
+      if (!problems.includes(message)) problems.push(message);
+    }
+  };
   const box = page.boundsForBox(1); // PDF crop box, in points from the lower left
   const w = box.size.width,
     h = box.size.height;
@@ -171,18 +482,28 @@ function layout(page, n, folder, clips, doc) {
   )
     fail("Invalid or rotated page " + n);
   const movies = [],
-    links = [];
+    links = [],
+    widgets = [];
   const annotations = page.annotations;
   for (let j = 0; j < annotations.count; j++) {
     const a = annotations.objectAtIndex(j);
     const kind = str(a.type);
-    if (kind !== "Movie" && kind !== "Link") continue;
+    if (kind !== "Movie" && kind !== "Link" && kind !== "Widget") continue;
     const r = a.bounds;
     const left = (r.origin.x - box.origin.x) / w;
     const width = r.size.width / w,
       height = r.size.height / h;
     const top = 1 - (r.origin.y - box.origin.y) / h - height;
     const position = { left, top, width, height };
+    if (kind === "Widget") {
+      widgets.push({
+        name: str(a.fieldName),
+        contents: str(a.contents),
+        annotation: a,
+        ...position,
+      });
+      continue;
+    }
     if (kind === "Link") {
       const action = linkTarget(a.action, doc);
       if (
@@ -198,33 +519,74 @@ function layout(page, n, folder, clips, doc) {
         links.push({ action, ...position, center: undefined, side: undefined });
       continue;
     }
-    if (
-      !(
-        left >= -0.001 &&
-        top >= -0.001 &&
-        width > 0 &&
-        height > 0 &&
-        left + width <= 1.001 &&
-        top + height <= 1.001
+    check(() => {
+      if (
+        !(
+          left >= -0.001 &&
+          top >= -0.001 &&
+          width > 0 &&
+          height > 0 &&
+          left + width <= 1.001 &&
+          top + height <= 1.001
+        )
       )
-    )
-      fail("Movie extends outside page " + n);
+        fail("Movie extends outside page " + n);
 
-    // PDFKit exposes the Beamer label (/T). Never follow file paths from a PDF.
-    const name = str(a.userName);
-    if (
-      typeof name !== "string" ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.mp4$/i.test(name)
-    )
-      fail("Use a simple MP4 filename as the movie label on page " + n);
-    let id = clips.findIndex((clip) => clip.name === name);
-    if (id < 0) {
-      const path = folder.URLByAppendingPathComponent(name).path;
-      checkClip(path, name);
-      id = clips.push({ name, path }) - 1;
-    }
-    movies.push({ id, name, ...position });
+      // PDFKit exposes the Beamer label (/T). Resolve it only within the PDF's
+      // folder and never follow the movie's own file specification.
+      const name = str(a.userName);
+      if (typeof name !== "string" || !clipLabel.test(name))
+        fail(
+          "Use an MP4 filename or a relative path such as movies/wave.mp4 as the movie label on page " +
+            n,
+        );
+      let id = clips.findIndex((clip) => clip.name === name);
+      if (id < 0) {
+        const path = localClip(folder, name);
+        checkClip(path, name);
+        id = clips.push({ name, path }) - 1;
+      }
+      movies.push({ id, name, ...position });
+    });
   }
+  check(() => {
+    for (const anim of findAnimations(widgets))
+      check(() => {
+        const { left, top, width, height } = anim;
+        if (
+          !(left >= -0.001 && top >= -0.001 && left + width <= 1.001) ||
+          !(top + height <= 1.001 && width > 0 && height > 0)
+        )
+          fail("Animation extends outside page " + n);
+        const timing = animationTiming(
+          animationScript(page, anim.id),
+          anim.id,
+          anim.frames.length,
+        );
+        // After a problem, keep checking but skip the slow encoding.
+        if (problems && problems.length) return;
+        const { path, poster, key } = encodeAnimation(page, n, w, anim, timing);
+        const name = "Animation on page " + n;
+        // Beamer repeats an animation on each overlay page. Embed it once.
+        let id = clips.findIndex((clip) => clip.key === key);
+        if (id < 0) {
+          id = clips.push({ name, path, key, temporary: true }) - 1;
+          checkClip(path, name);
+        } else fm.removeItemAtPathError(path, null);
+        const { loop, autoplay } = timing;
+        movies.push({
+          id,
+          name,
+          left,
+          top,
+          width,
+          height,
+          poster,
+          loop,
+          autoplay,
+        });
+      });
+  });
   alignSymbols(links, w, h);
   return { page, w, h, movies, links };
 }
@@ -495,10 +857,13 @@ function player() {
             ". Check the video format.",
         );
       if (!v.src) {
-        setPoster(v).catch(() => warn("Could not load the slide poster."));
+        // Animations carry their first frame as the poster.
+        if (!v.poster)
+          setPoster(v).catch(() => warn("Could not load the slide poster."));
         v.src = mediaURL(v.dataset.clip);
       }
       if (v.error) v.onerror(new Event("error"));
+      if ("autoplay" in v.dataset) v.play().catch(() => {});
     });
   }
   document.addEventListener(
@@ -573,13 +938,33 @@ function run(args) {
   const doc = $.PDFDocument.alloc.initWithURL(source);
   if (!doc || !Number(doc.pageCount) || doc.isLocked)
     fail("Cannot read the PDF.");
-  const clips = [],
-    slides = [];
+  const clips = [];
+  try {
+    return write(doc, folder, clips, target);
+  } finally {
+    // Encoded animations live in private temporary files until embedded.
+    for (const clip of clips)
+      if (clip.temporary) fm.removeItemAtPathError(clip.path, null);
+  }
+}
+
+function write(doc, folder, clips, target) {
+  const slides = [],
+    problems = [];
   for (let i = 0; i < doc.pageCount; i++)
-    slides.push(layout(doc.pageAtIndex(i), i + 1, folder, clips, doc));
+    slides.push(
+      layout(doc.pageAtIndex(i), i + 1, folder, clips, doc, problems),
+    );
+  if (problems.length)
+    fail(
+      "Fix " +
+        (problems.length === 1 ? "this problem" : "these problems") +
+        ", compile and export again:\n- " +
+        problems.join("\n- "),
+    );
   if (!clips.length)
     fail(
-      "No Beamer movies found. Use the clip macro and compile with pdfLaTeX.",
+      "No Beamer movies or animations found. Use the clip macro or animate and compile with pdfLaTeX.",
     );
 
   // Write only after all inputs pass validation. Replace the previous export atomically.
@@ -656,8 +1041,20 @@ function run(args) {
     });
     movies.forEach((m) => {
       const css = positionCSS(m);
+      add("<video controls playsinline");
+      if (m.poster) {
+        // An animation has no audio. Muting lets browsers honor autoplay.
+        add(
+          " muted" +
+            (m.loop ? " loop" : "") +
+            (m.autoplay ? " data-autoplay" : ""),
+        );
+        add(' poster="data:image/png;base64,');
+        html.appendData(m.poster.base64EncodedDataWithOptions(0));
+        add('"');
+      }
       add(
-        '<video controls playsinline preload="auto" aria-label="' +
+        ' preload="auto" aria-label="' +
           m.name +
           '" data-clip="' +
           m.id +
