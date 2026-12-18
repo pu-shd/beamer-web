@@ -16,6 +16,18 @@ final class Check: NSObject, WKNavigationDelegate {
     // The test window has no hardware click.
     config.mediaTypesRequiringUserActionForPlayback = []
     config.preferences.isElementFullscreenEnabled = true
+    // Break slide 2's PDF before the player prepares it, so the advance below
+    // exercises the PNG fallback. Slides are prepared ahead of time.
+    let tamper = """
+      new MutationObserver((_, observer) => {
+        const image = document.querySelector('section[aria-label="Slide 2"] img')
+        if (!image) return
+        image.dataset.pdf = 'data:application/pdf;base64,AA=='
+        observer.disconnect()
+      }).observe(document, {childList: true, subtree: true})
+      """
+    config.userContentController.addUserScript(
+      WKUserScript(source: tamper, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720), configuration: config)
     self.path = path
     self.imagePath = imagePath
@@ -31,6 +43,9 @@ final class Check: NSObject, WKNavigationDelegate {
         let play = """
           const v = document.querySelector('video')
           const slides = document.querySelectorAll('section')
+          // The first slide appears once decoded, never half painted.
+          for (let i = 0; i < 100 && slides[0].hidden; i++)
+            await new Promise(resolve => setTimeout(resolve, 20))
           const button = document.getElementById('fullscreen')
           if (button?.tagName !== 'BUTTON' || button.textContent !== 'Full screen' ||
               button.getAttribute('aria-keyshortcuts') !== 'F' || button.getBoundingClientRect().width < 80)
@@ -132,13 +147,14 @@ final class Check: NSObject, WKNavigationDelegate {
           const press = key => document.dispatchEvent(new KeyboardEvent('keydown', {key}))
           v.volume = 0.01
           await v.play()
-          // Force a decode failure to exercise the independent fallback path.
           const second = document.querySelectorAll('section')[1]
           const fallback = second.querySelector('img')
-          fallback.dataset.pdf = 'data:application/pdf;base64,AA=='
           press('ArrowRight')
-          await fallback.decode()
-          if (!fallback.naturalWidth || second.querySelector('.vector'))
+          // Prepared ahead, the next slide appears fully decoded in the same
+          // task. A blank first frame made text flash on first view.
+          if (second.hidden || !fallback.complete || !fallback.naturalWidth)
+            throw new Error('Next slide was not decoded before it appeared')
+          if (second.querySelector('.vector'))
             throw new Error('PNG fallback did not survive a bad PDF')
           if (!v.paused || document.title !== 'Slide 2 / 2') throw new Error('Audio leak on advance')
           press('ArrowLeft')

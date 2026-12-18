@@ -759,6 +759,30 @@ function player() {
       // Browsers without PDF image support already have the PNG.
     }
   }
+  // A slide shown before its images decode paints blank, then the PNG, then
+  // the vector page, so text visibly flashes on first view. Decode slides
+  // before showing them and prepare the neighbors of each shown slide.
+  const preparing = new Map(),
+    ready = new Set();
+  function prepare(n) {
+    const page = pages[n];
+    if (!page) return Promise.resolve();
+    if (!preparing.has(n)) {
+      const image = page.querySelector("img");
+      let task = Promise.resolve();
+      if (image) {
+        image.loading = "eager";
+        task = Promise.all([
+          image.decode().catch(() => {}),
+          image.dataset.pdf ? tryVector(image) : undefined,
+        ]).then(() => {
+          ready.add(n);
+        });
+      } else ready.add(n);
+      preparing.set(n, task);
+    }
+    return preparing.get(n);
+  }
   const past = [],
     future = [];
   const locator = /** @type {HTMLDialogElement} */ (
@@ -832,6 +856,7 @@ function player() {
     );
   }
 
+  let shown = -1; // the slide on screen, which can lag current while decoding
   function show(n, record = true) {
     if (!Number.isInteger(n) || n < 0 || n >= pages.length || n === current)
       return;
@@ -839,16 +864,26 @@ function player() {
       past.push(current);
       future.length = 0;
     }
-    if (current >= 0) {
-      videos().forEach((v) => v.pause());
-      pages[current].hidden = true;
-    }
+    if (current >= 0) videos().forEach((v) => v.pause());
     current = n;
     message.hidden = true;
-    pages[n].hidden = false;
-
-    pages[n].querySelectorAll("img[data-pdf]").forEach(tryVector);
     document.title = "Slide " + (n + 1) + " / " + pages.length;
+    // Keep the previous slide up until this one is decoded, but never block
+    // navigation for long on a slow or failed decode.
+    prepare(n);
+    if (ready.has(n)) reveal(n);
+    else
+      Promise.race([
+        preparing.get(n),
+        new Promise((resolve) => setTimeout(resolve, 300)),
+      ]).then(() => reveal(n));
+  }
+
+  function reveal(n) {
+    if (n !== current || n === shown) return;
+    if (shown >= 0) pages[shown].hidden = true;
+    pages[n].hidden = false;
+    shown = n;
     videos().forEach((v) => {
       v.onerror = () =>
         warn(
@@ -865,6 +900,8 @@ function player() {
       if (v.error) v.onerror(new Event("error"));
       if ("autoplay" in v.dataset) v.play().catch(() => {});
     });
+    prepare(n + 1);
+    prepare(n - 1);
   }
   document.addEventListener(
     "keydown",

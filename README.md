@@ -155,7 +155,7 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 22 portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 25 portable tests. CI runs those checks on Linux.
 
 On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 with the animate package and Xcode with Swift 6.4, run `make check-mac`. It first checks that `pdflatex` and `animate.sty` are available and says how to fix them. It then adds twelve file conversion tests and one WebKit test. The conversion tests take about a minute. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 

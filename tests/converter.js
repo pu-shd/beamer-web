@@ -80,7 +80,8 @@ test("PDF text cannot terminate alt attributes or insert HTML", () => {
 });
 
 // Exercise the actual embedded player without granting a browser fullscreen permissions.
-function startPlayer(denied = false) {
+// With images, each slide holds an image whose decode the test resolves.
+function startPlayer(denied = false, images = false) {
   const events = {};
   const button = {
     classList: { add() {}, remove() {} },
@@ -90,10 +91,22 @@ function startPlayer(denied = false) {
     blur() {},
   };
   const message = { hidden: true };
-  const pages = [0, 1, 2].map(() => ({
-    hidden: true,
-    querySelectorAll: () => [],
-  }));
+  const timers = [];
+  const pages = [0, 1, 2].map(() => {
+    const image = images && {
+      loading: "lazy",
+      dataset: {},
+      decode() {
+        return new Promise((resolve) => (image.decoded = resolve));
+      },
+    };
+    return {
+      hidden: true,
+      image,
+      querySelector: () => image || null,
+      querySelectorAll: () => [],
+    };
+  });
   function change(element) {
     document.fullscreenElement = element;
     events.fullscreenchange?.();
@@ -119,7 +132,10 @@ function startPlayer(denied = false) {
     document,
     HTMLVideoElement: class {},
     Element: class {},
-    setTimeout: () => 1,
+    setTimeout(fn, ms) {
+      if (ms === 300) timers.push(fn);
+      return 1;
+    },
     clearTimeout() {},
   };
   vm.runInNewContext("(" + context.player.toString() + ")()", env);
@@ -134,8 +150,50 @@ function startPlayer(denied = false) {
     });
     return prevented;
   }
-  return { press, document, button, message, events, change };
+  return { press, document, button, message, events, change, pages, timers };
 }
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a slide stays hidden until decoded, so its text never flashes", async () => {
+  // Showing a slide before its images decoded painted a blank page, then
+  // the PNG, then the vector page. On overlays the unchanged text blinked.
+  const { press, pages, document } = startPlayer(false, true);
+  assert.equal(pages[0].hidden, true);
+  pages[0].image.decoded();
+  await settle();
+  assert.equal(pages[0].hidden, false);
+  // The neighbor is decoded while hidden, then shown without waiting.
+  assert.equal(pages[1].image.loading, "eager");
+  pages[1].image.decoded();
+  await settle();
+  press("ArrowRight");
+  assert.equal(pages[1].hidden, false);
+  assert.equal(pages[0].hidden, true);
+  assert.equal(document.title, "Slide 2 / 3");
+});
+test("a jump keeps the old slide up while the target decodes", async () => {
+  const { press, pages, timers } = startPlayer(false, true);
+  pages[0].image.decoded();
+  await settle();
+  press("End");
+  await settle();
+  assert.equal(pages[2].hidden, true);
+  assert.equal(pages[0].hidden, false);
+  pages[2].image.decoded();
+  await settle();
+  assert.equal(pages[2].hidden, false);
+  assert.equal(pages[0].hidden, true);
+});
+test("a stalled decode cannot block navigation", async () => {
+  const { press, pages, timers } = startPlayer(false, true);
+  pages[0].image.decoded();
+  await settle();
+  press("End");
+  timers.at(-1)();
+  await settle();
+  assert.equal(pages[2].hidden, false);
+  assert.equal(pages[0].hidden, true);
+});
 
 test("the button and F share whole-deck fullscreen and stay in sync after Esc", async () => {
   const { button, events, document, press, change } = startPlayer();
