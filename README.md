@@ -61,7 +61,7 @@ Export takes longer for long animations because every frame is rendered and enco
 ## Export and present
 
 1. In Finder, select one PDF and choose **Quick Actions → Beamer to HTML**. If hidden, open Shortcuts, run **Beamer to HTML** and choose the PDF. Allow access to the folder if asked. Avoid printing or flattening the PDF, which can discard annotations.
-2. Open `talk.slides.html` beside `talk.pdf` in Safari. Export again after edits. The converter replaces its prior export only after validating all clips. An older export may remain if a new export fails.
+2. Open `talk.slides.html` beside `talk.pdf` in Safari. Export again after edits. The converter replaces its prior export only after validating all clips. An older export may remain if a new export fails. A failed export lists every missing or unusable movie and animation with its page, so you can fix them all before exporting again.
 3. Copy just the HTML to the presentation computer. Rehearse offline on that computer. Test start, seek, audio output, advancing and returning. Keep the PDF and original clips as a backup.
 
 ### Presenting from the keyboard
@@ -155,7 +155,7 @@ Beamer Web reads the label and rectangle of [Beamer’s `\movie` annotation](htt
 
 ## Development and release
 
-Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 21 portable tests. CI runs those checks on Linux.
+Authors can skip this section. No service, account, environment variables, certificates or secrets are needed to build and test locally. On a fresh checkout use Make, Node.js 22 or newer with npm, and uv 0.13.16. Run `make setup` to install locked development tools and Python 3.14 in the project environment. Run `make check` for formatting, lint, type checks and 22 portable tests. CI runs those checks on Linux.
 
 On a Mac with Python 3.11+, pdfLaTeX from MacTeX 2026 with the animate package and Xcode with Swift 6.4, run `make check-mac`. It adds twelve file conversion tests and one WebKit test. The conversion tests take about a minute. The latter briefly displays a test window. Inspect `build/preview.png`. Run `make example` to regenerate the PDF and HTML locally.
 

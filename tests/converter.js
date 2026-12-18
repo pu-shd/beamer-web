@@ -384,3 +384,16 @@ test("animation settings are read only for the matching animation", () => {
     0.125,
   );
 });
+test("every movie problem in a deck is reported in one pass", () => {
+  // Authors export through a Finder shortcut. Stopping at the first bad
+  // label forced one full fix, compile and export cycle per movie.
+  const problems = [];
+  for (const [n, label] of [
+    [1, "../a.mp4"],
+    [2, "a b.mp4"],
+  ])
+    context.layout(page(label), n, null, [], undefined, problems);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /page 1/);
+  assert.match(problems[1], /page 2/);
+});

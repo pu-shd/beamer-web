@@ -460,7 +460,19 @@ function alignSymbols(links, w, h) {
   }
 }
 
-function layout(page, n, folder, clips, doc) {
+// With a problems list, record each movie or animation that cannot be used
+// and keep checking the deck, so authors can fix every problem in one pass.
+function layout(page, n, folder, clips, doc, problems) {
+  const check = (task) => {
+    try {
+      task();
+    } catch (error) {
+      if (!problems) throw error;
+      const text = String(error.message);
+      const message = / page \d/.test(text) ? text : text + " (page " + n + ")";
+      if (!problems.includes(message)) problems.push(message);
+    }
+  };
   const box = page.boundsForBox(1); // PDF crop box, in points from the lower left
   const w = box.size.width,
     h = box.size.height;
@@ -507,57 +519,74 @@ function layout(page, n, folder, clips, doc) {
         links.push({ action, ...position, center: undefined, side: undefined });
       continue;
     }
-    if (
-      !(
-        left >= -0.001 &&
-        top >= -0.001 &&
-        width > 0 &&
-        height > 0 &&
-        left + width <= 1.001 &&
-        top + height <= 1.001
+    check(() => {
+      if (
+        !(
+          left >= -0.001 &&
+          top >= -0.001 &&
+          width > 0 &&
+          height > 0 &&
+          left + width <= 1.001 &&
+          top + height <= 1.001
+        )
       )
-    )
-      fail("Movie extends outside page " + n);
+        fail("Movie extends outside page " + n);
 
-    // PDFKit exposes the Beamer label (/T). Resolve it only within the PDF's
-    // folder and never follow the movie's own file specification.
-    const name = str(a.userName);
-    if (typeof name !== "string" || !clipLabel.test(name))
-      fail(
-        "Use an MP4 filename or a relative path such as movies/wave.mp4 as the movie label on page " +
-          n,
-      );
-    let id = clips.findIndex((clip) => clip.name === name);
-    if (id < 0) {
-      const path = localClip(folder, name);
-      checkClip(path, name);
-      id = clips.push({ name, path }) - 1;
-    }
-    movies.push({ id, name, ...position });
+      // PDFKit exposes the Beamer label (/T). Resolve it only within the PDF's
+      // folder and never follow the movie's own file specification.
+      const name = str(a.userName);
+      if (typeof name !== "string" || !clipLabel.test(name))
+        fail(
+          "Use an MP4 filename or a relative path such as movies/wave.mp4 as the movie label on page " +
+            n,
+        );
+      let id = clips.findIndex((clip) => clip.name === name);
+      if (id < 0) {
+        const path = localClip(folder, name);
+        checkClip(path, name);
+        id = clips.push({ name, path }) - 1;
+      }
+      movies.push({ id, name, ...position });
+    });
   }
-  for (const anim of findAnimations(widgets)) {
-    const { left, top, width, height } = anim;
-    if (
-      !(left >= -0.001 && top >= -0.001 && left + width <= 1.001) ||
-      !(top + height <= 1.001 && width > 0 && height > 0)
-    )
-      fail("Animation extends outside page " + n);
-    const timing = animationTiming(
-      animationScript(page, anim.id),
-      anim.id,
-      anim.frames.length,
-    );
-    const { path, poster, key } = encodeAnimation(page, n, w, anim, timing);
-    const name = "Animation on page " + n;
-    // Beamer repeats an animation on each overlay page. Embed it once.
-    let id = clips.findIndex((clip) => clip.key === key);
-    if (id < 0) {
-      id = clips.push({ name, path, key, temporary: true }) - 1;
-      checkClip(path, name);
-    } else fm.removeItemAtPathError(path, null);
-    const { loop, autoplay } = timing;
-    movies.push({ id, name, left, top, width, height, poster, loop, autoplay });
-  }
+  check(() => {
+    for (const anim of findAnimations(widgets))
+      check(() => {
+        const { left, top, width, height } = anim;
+        if (
+          !(left >= -0.001 && top >= -0.001 && left + width <= 1.001) ||
+          !(top + height <= 1.001 && width > 0 && height > 0)
+        )
+          fail("Animation extends outside page " + n);
+        const timing = animationTiming(
+          animationScript(page, anim.id),
+          anim.id,
+          anim.frames.length,
+        );
+        // After a problem, keep checking but skip the slow encoding.
+        if (problems && problems.length) return;
+        const { path, poster, key } = encodeAnimation(page, n, w, anim, timing);
+        const name = "Animation on page " + n;
+        // Beamer repeats an animation on each overlay page. Embed it once.
+        let id = clips.findIndex((clip) => clip.key === key);
+        if (id < 0) {
+          id = clips.push({ name, path, key, temporary: true }) - 1;
+          checkClip(path, name);
+        } else fm.removeItemAtPathError(path, null);
+        const { loop, autoplay } = timing;
+        movies.push({
+          id,
+          name,
+          left,
+          top,
+          width,
+          height,
+          poster,
+          loop,
+          autoplay,
+        });
+      });
+  });
   alignSymbols(links, w, h);
   return { page, w, h, movies, links };
 }
@@ -920,9 +949,19 @@ function run(args) {
 }
 
 function write(doc, folder, clips, target) {
-  const slides = [];
+  const slides = [],
+    problems = [];
   for (let i = 0; i < doc.pageCount; i++)
-    slides.push(layout(doc.pageAtIndex(i), i + 1, folder, clips, doc));
+    slides.push(
+      layout(doc.pageAtIndex(i), i + 1, folder, clips, doc, problems),
+    );
+  if (problems.length)
+    fail(
+      "Fix " +
+        (problems.length === 1 ? "this problem" : "these problems") +
+        ", compile and export again:\n- " +
+        problems.join("\n- "),
+    );
   if (!clips.length)
     fail(
       "No Beamer movies or animations found. Use the clip macro or animate and compile with pdfLaTeX.",
