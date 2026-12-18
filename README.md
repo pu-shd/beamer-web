@@ -14,6 +14,16 @@ Open the downloaded HTML in a browser. Choose **Full screen** in the top right, 
 
 The shortcut is self-contained. No Homebrew, Python, Node, FFmpeg, Keynote, Acrobat or local web server is required. This preview was tested on macOS 27.3 with TeX Live 2026, Beamer 3.78 and system WebKit. The packaged action was tested with a file alias. Finder installation and earlier macOS versions still need field testing.
 
+### Update or remove the shortcut
+
+Shortcuts does not update an installed shortcut by itself. Watch the [releases](https://github.com/pu-shd/beamer-web/releases) for new versions.
+
+1. Download the new signed shortcut and open it. Choose **Add Shortcut**.
+2. If Shortcuts offers to replace the existing **Beamer to HTML**, choose **Replace**. If it adds a second copy, such as **Beamer to HTML 2**, delete the old one in the Shortcuts app and rename the new one. Keep one copy, so the Quick Actions menu shows a single entry.
+3. Export your talks again. An HTML file keeps the player from the version that created it.
+
+The **Allow Running Scripts** setting stays on across updates. To remove the shortcut, open the Shortcuts app, select **Beamer to HTML** and choose **Edit → Delete**. Your PDFs and exported HTML files are not affected.
+
 ## Write the talk
 
 Use **pdfLaTeX**. Beamer supplies the `multimedia` package. Put this in the preamble after `\documentclass{beamer}`.
